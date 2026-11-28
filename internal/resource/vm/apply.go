@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/cyokozai/pvectl/internal/api"
 	"github.com/cyokozai/pvectl/internal/diff"
 	"github.com/cyokozai/pvectl/internal/resource"
 	"github.com/cyokozai/pvectl/internal/runtime"
 	"github.com/cyokozai/pvectl/internal/secretref"
+	"github.com/cyokozai/pvectl/internal/verbose"
 )
 
 // Apply implements resource.Handler: idempotent create-or-update.
@@ -77,7 +79,11 @@ func resolveSecrets(spec *Spec, dryRun resource.DryRunMode) ([]string, error) {
 
 func (h *Handler) applyCreate(ctx context.Context, c api.Client, name string, spec *Spec, opts resource.ApplyOptions, warnings []string) (*resource.ApplyResult, error) {
 	if opts.DryRun == resource.DryRunServer {
-		return &resource.ApplyResult{Action: resource.ActionCreated, Name: name, Warnings: warnings}, nil
+		checked, err := h.createDryRun(ctx, c, name, spec)
+		if err != nil {
+			return nil, err
+		}
+		return &resource.ApplyResult{Action: resource.ActionCreated, Name: name, Warnings: append(warnings, checked...)}, nil
 	}
 
 	vmid := 0
@@ -107,6 +113,71 @@ func (h *Handler) applyCreate(ctx context.Context, c api.Client, name string, sp
 			name, spec.RunStrategy, err)
 	}
 	return &resource.ApplyResult{Action: resource.ActionCreated, Name: name, Warnings: warnings}, nil
+}
+
+// createDryRun checks, for --dry-run=server, what a create depends on
+// and the cluster can answer without writing: the target node, the
+// clone source, and a pinned vmid (#69). A missing node or source fails
+// the way the real apply would. A check the API does not answer becomes
+// a warning, so that it is not mistaken for a pass. What was checked
+// goes to the -v log.
+func (h *Handler) createDryRun(ctx context.Context, c api.Client, name string, spec *Spec) ([]string, error) {
+	log := verbose.FromContext(ctx)
+	var warnings []string
+
+	nodes, err := c.ListNodes(ctx)
+	switch {
+	case err != nil:
+		warnings = append(warnings, fmt.Sprintf("spec.targetNode %q was not checked: the node list could not be read: %v",
+			spec.TargetNode, err))
+	case len(nodes) == 0:
+		// A cluster always has a node; an empty list means this user
+		// cannot see them, not that there are none.
+		warnings = append(warnings, fmt.Sprintf("spec.targetNode %q was not checked: the node list came back empty",
+			spec.TargetNode))
+	default:
+		node := findNode(nodes, spec.TargetNode)
+		if node == nil {
+			return nil, fmt.Errorf("virtualmachine %q: spec.targetNode %q is not a node of this cluster (nodes: %s)",
+				name, spec.TargetNode, nodeNames(nodes))
+		}
+		if node.Status != "" && node.Status != "online" {
+			warnings = append(warnings, fmt.Sprintf("node %q is %s; the create would fail unless it is online",
+				node.Name, node.Status))
+		}
+		log.Logf(verbose.LevelPlan, "server dry-run: node %q exists (status %s)", node.Name, node.Status)
+	}
+
+	if spec.Clone != "" {
+		src, err := h.findQemu(ctx, c, spec.Clone)
+		if err != nil {
+			return nil, fmt.Errorf("clone source %q: %w", spec.Clone, err)
+		}
+		log.Logf(verbose.LevelPlan, "server dry-run: clone source %q is vmid %d on node %s", spec.Clone, src.VMID, src.Node)
+	}
+
+	if spec.VMID != nil {
+		// resolveRef already looked the vmid up and found no guest.
+		log.Logf(verbose.LevelPlan, "server dry-run: vmid %d is not used by any guest", *spec.VMID)
+	}
+	return warnings, nil
+}
+
+func findNode(nodes []api.NodeSummary, name string) *api.NodeSummary {
+	for i := range nodes {
+		if nodes[i].Name == name {
+			return &nodes[i]
+		}
+	}
+	return nil
+}
+
+func nodeNames(nodes []api.NodeSummary) string {
+	names := make([]string, len(nodes))
+	for i, n := range nodes {
+		names[i] = n.Name
+	}
+	return strings.Join(names, ", ")
 }
 
 // createFromClone clones the source and then applies the manifest's
