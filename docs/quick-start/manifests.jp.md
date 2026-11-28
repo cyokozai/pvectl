@@ -80,17 +80,25 @@ spec:
 
 - **見つからない** → 作成する。直接作成するか、`spec.clone` の後にクローン後の
   設定パスを走らせて、宣言した resources・networks・cloud-init・tags が
-  テンプレートの値に優先するようにする
+  テンプレートの値に優先するようにする。直接作成には `spec.resources.cpu.cores` と
+  `spec.resources.memory` が要る。クローンはクローン元から受け継ぐ
 - **見つかった** → マニフェストが宣言したフィールドだけをライブ設定と比較し、
   サーバー由来のノイズ（ディスクのボリューム名、生成された MAC、tag の順序、
   ssh 鍵のエンコード、`cputype` の flags）を正規化して、変わったキーだけを `PUT`
-  する。ディスクの拡大は resize 呼び出しになる
+  する。ディスクの拡大は resize 呼び出しになる。既存の VM 向けのマニフェストは、
+  管理したいもの（たとえば `targetNode` と `disks`）だけを書けばよく、`cores` や
+  `memory` は要らない
 - **変化なし** → `unchanged`、書き込みゼロ
 
 dry run は手前で止まる。`--dry-run=client` は API に触らずにデコードと
 バリデーションだけを行い `validated` を報告する。`--dry-run=server` はライブ状態を
 読み、書き込まずに `created` / `configured` / `unchanged` のいずれになるかを報告
-する。`pvectl diff -f` は変わることになる宣言キーを表示し、0（差分なし）・
+する。サーバーに問い合わせないと作成か更新かが分からないので、クライアント dry-run は
+`spec.clone` が無ければ引き続き `cores` と `memory` を求める。作成になる場合の
+サーバー dry-run は、`spec.targetNode` がクラスタのノードにあるか、`spec.clone` が
+VM として見つかるかを確かめ、無ければ通常の apply と同じく失敗する。API から
+答えが得られなかった確認（ノード一覧が読めない、など）は警告に出し、確かめた
+項目は `-v=3` に出す。`pvectl diff -f` は変わることになる宣言キーを表示し、0（差分なし）・
 1（差分あり）・>1（エラー）で終了する。
 
 ### 電源状態

@@ -81,17 +81,26 @@ way. `get -o yaml` writes `tag` only when the live NIC has one.
 
 - **not found** → create — directly, or via `spec.clone` followed by a
   post-clone configuration pass so your declared resources, networks,
-  cloud-init, and tags win over the template's values
+  cloud-init, and tags win over the template's values. A direct create needs
+  `spec.resources.cpu.cores` and `spec.resources.memory`; a clone inherits them
 - **found** → diff only the fields your manifest declares against the live
   config, normalize server noise (disk volume names, generated MACs, tag
   order, ssh-key encoding, `cputype` flags), and `PUT` just the changed keys;
-  disk growth becomes a resize call
+  disk growth becomes a resize call. A manifest for an existing VM may
+  declare only what it manages — `targetNode` and `disks`, say — without
+  `cores` or `memory`
 - **no change** → `unchanged`, zero writes
 
 Dry runs stop earlier: `--dry-run=client` decodes and validates without
 touching the API and reports `validated`; `--dry-run=server` reads live state
 and reports the would-be `created` / `configured` / `unchanged` without
-writing. `pvectl diff -f` prints the managed keys that would change and exits
+writing. Without the server, create and update cannot be told apart, so the
+client dry-run still asks for `cores` and `memory` unless `spec.clone` is
+set. For a create, the server dry-run checks that `spec.targetNode` is a node
+of the cluster and that `spec.clone` resolves to a VM, and fails as the real
+apply would when either is missing; a check the API would not answer (the
+node list unreadable, say) is printed as a warning, and `-v=3` lists what was
+checked. `pvectl diff -f` prints the managed keys that would change and exits
 0 (in sync), 1 (drift), or >1 (error).
 
 ### Power state
