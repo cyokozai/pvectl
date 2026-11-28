@@ -15,7 +15,7 @@ import (
 // Apply implements resource.Handler: idempotent create-or-update.
 //
 //	decode → validate → resolve identity (vmid, else name)
-//	  not found → create (direct or clone+reconfigure)
+//	  not found → sizing required unless cloned → create (direct or clone+reconfigure)
 //	  found     → diff managed keys → PUT changed keys / resize grown disks
 //	  finally   → converge the power state to spec.runStrategy
 func (h *Handler) Apply(ctx context.Context, c api.Client, obj *runtime.Unstructured, opts resource.ApplyOptions) (*resource.ApplyResult, error) {
@@ -24,7 +24,11 @@ func (h *Handler) Apply(ctx context.Context, c api.Client, obj *runtime.Unstruct
 	if err != nil {
 		return nil, err
 	}
-	if err := validateSpec(name, spec); err != nil {
+	validate := validateSpec
+	if opts.DryRun == resource.DryRunClient {
+		validate = validateUnknown
+	}
+	if err := validate(name, spec); err != nil {
 		return nil, fmt.Errorf("%s: %w", obj.Source, err)
 	}
 
@@ -42,6 +46,9 @@ func (h *Handler) Apply(ctx context.Context, c api.Client, obj *runtime.Unstruct
 		return nil, err
 	}
 	if ref == nil {
+		if err := validateForCreate(name, spec); err != nil {
+			return nil, fmt.Errorf("%s: %w", obj.Source, err)
+		}
 		return h.applyCreate(ctx, c, name, spec, opts, warnings)
 	}
 	return h.applyUpdate(ctx, c, name, spec, ref, opts, warnings)
@@ -426,7 +433,11 @@ func (h *Handler) Diff(ctx context.Context, c api.Client, obj *runtime.Unstructu
 		return nil, err
 	}
 	current := map[string]any{}
-	if ref != nil {
+	if ref == nil {
+		if err := validateForCreate(name, spec); err != nil {
+			return nil, fmt.Errorf("%s: %w", obj.Source, err)
+		}
+	} else {
 		current, err = c.QemuConfig(ctx, ref)
 		if err != nil {
 			return nil, err
