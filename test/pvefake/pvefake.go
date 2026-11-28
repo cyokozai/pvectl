@@ -61,6 +61,9 @@ type Server struct {
 	execCommands [][]string
 	agentError   string
 
+	// nodes is what GET /nodes reports, in AddNode order.
+	nodes []nodeRow
+
 	// volumes holds storage content per "node/storage".
 	volumes   map[string][]Volume
 	downloads []map[string]any
@@ -241,6 +244,8 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case path == "/api2/json/cluster/resources":
 		s.handleResources(w, r)
+	case path == "/api2/json/nodes" && r.Method == http.MethodGet:
+		s.handleNodes(w)
 	case path == "/api2/json/cluster/nextid":
 		s.mu.Lock()
 		id := s.nextID
@@ -778,6 +783,29 @@ func nameKey(typ string) string {
 		return "hostname"
 	}
 	return "name"
+}
+
+type nodeRow struct {
+	name   string
+	status string
+}
+
+// AddNode registers a cluster node for GET /nodes. Nothing else in the
+// fake checks node names.
+func (s *Server) AddNode(name, status string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.nodes = append(s.nodes, nodeRow{name: name, status: status})
+}
+
+func (s *Server) handleNodes(w http.ResponseWriter) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	list := make([]any, 0, len(s.nodes))
+	for _, n := range s.nodes {
+		list = append(list, map[string]any{"node": n.name, "status": n.status, "type": "node"})
+	}
+	writeData(w, list)
 }
 
 // AddVolume seeds a volume into a node's storage.
