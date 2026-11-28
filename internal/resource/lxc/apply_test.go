@@ -183,7 +183,7 @@ func TestApplyCreateDownloadFailures(t *testing.T) {
 	}{
 		{"plain", errors.New("checksum verification failed"), []string{"checksum verification failed"}},
 		{"forbidden", errors.New("failed to download x: api error: code: 403 message: "),
-			[]string{"403", "Datastore.AllocateTemplate", "/storage/local", "Sys.Modify"}},
+			[]string{"403", "Datastore.AllocateTemplate", "/storage/local", "Sys.AccessNetwork", "Sys.Audit", "Sys.Modify", "PVEAdmin"}},
 		{"timeout", errors.New("failed to download x: Wait timeout for:UPID:pve1:1"),
 			[]string{"may still be running", "--timeout"}},
 		{"deadline", fmt.Errorf("failed to download x: %w", context.DeadlineExceeded),
