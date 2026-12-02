@@ -131,3 +131,16 @@ func TestFakeDownloadFailureStoresNothing(t *testing.T) {
 		t.Errorf("a failed download left a volume: %+v", vols)
 	}
 }
+
+func TestFakeListNodes(t *testing.T) {
+	f := &Fake{Nodes: []api.NodeSummary{{Name: "pve1", Status: "online"}}}
+	nodes, err := f.ListNodes(context.Background())
+	if err != nil || len(nodes) != 1 || nodes[0].Name != "pve1" {
+		t.Fatalf("ListNodes() = %+v, %v; want pve1", nodes, err)
+	}
+
+	f.Err = map[string]error{"ListNodes": errors.New("403 Forbidden")}
+	if _, err := f.ListNodes(context.Background()); err == nil {
+		t.Error("ListNodes() error = nil, want the injected error")
+	}
+}

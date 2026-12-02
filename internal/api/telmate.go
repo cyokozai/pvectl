@@ -370,6 +370,29 @@ func (t *telmateClient) UpdateLxcConfig(ctx context.Context, ref *GuestRef, para
 	return nil
 }
 
+func (t *telmateClient) ListNodes(ctx context.Context) ([]NodeSummary, error) {
+	body, err := t.raw().Get(ctx, "/nodes")
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, fmt.Errorf("failed to list nodes: %w", err)
+	}
+	rows, ok := body["data"].([]any)
+	if !ok {
+		return nil, fmt.Errorf("nodes: unexpected response %v", body)
+	}
+	nodes := make([]NodeSummary, 0, len(rows))
+	for _, item := range rows {
+		row, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		nodes = append(nodes, NodeSummary{Name: asString(row["node"]), Status: asString(row["status"])})
+	}
+	return nodes, nil
+}
+
 func (t *telmateClient) StorageContent(ctx context.Context, node, storage, content string) ([]StorageVolume, error) {
 	path := fmt.Sprintf("/nodes/%s/storage/%s/content", node, storage)
 	if content != "" {

@@ -9,8 +9,51 @@ import (
 )
 
 // validateSpec checks a decoded manifest before any API call. All
-// problems are reported at once.
+// problems are reported at once. It holds only what is true of every
+// manifest; what only a direct create needs is in validateForCreate,
+// because a manifest for an existing VM writes just the fields it
+// manages (ADR-005, #71).
 func validateSpec(name string, spec *Spec) error {
+	return specError(name, specErrors(name, spec))
+}
+
+// validateForCreate checks what a direct create needs on top of
+// validateSpec: explicit sizing. Clones inherit it from the source.
+// It runs once the live lookup has decided the VM is created.
+func validateForCreate(name string, spec *Spec) error {
+	return specError(name, createErrors(spec))
+}
+
+// validateUnknown is validateSpec plus validateForCreate in one report,
+// for a client-side dry-run: without the server, create and update
+// cannot be told apart, so the stricter answer is kept.
+func validateUnknown(name string, spec *Spec) error {
+	return specError(name, append(specErrors(name, spec), createErrors(spec)...))
+}
+
+func specError(name string, errs []string) error {
+	if len(errs) > 0 {
+		return fmt.Errorf("invalid VirtualMachine %q:\n  - %s", name, strings.Join(errs, "\n  - "))
+	}
+	return nil
+}
+
+// createErrors lists what a direct create is missing.
+func createErrors(spec *Spec) []string {
+	if spec.Clone != "" {
+		return nil
+	}
+	var errs []string
+	if spec.Resources.CPU.Cores <= 0 {
+		errs = append(errs, "spec.resources.cpu.cores must be greater than 0 (required when the VM is created without spec.clone)")
+	}
+	if spec.Resources.Memory <= 0 {
+		errs = append(errs, "spec.resources.memory (MB) must be greater than 0 (required when the VM is created without spec.clone)")
+	}
+	return errs
+}
+
+func specErrors(name string, spec *Spec) []string {
 	var errs []string
 
 	if name == "" {
@@ -19,15 +62,7 @@ func validateSpec(name string, spec *Spec) error {
 	if spec.TargetNode == "" {
 		errs = append(errs, "spec.targetNode is required")
 	}
-	if spec.Clone == "" {
-		// Direct creates need explicit sizing; clones inherit it.
-		if spec.Resources.CPU.Cores <= 0 {
-			errs = append(errs, "spec.resources.cpu.cores must be greater than 0")
-		}
-		if spec.Resources.Memory <= 0 {
-			errs = append(errs, "spec.resources.memory (MB) must be greater than 0")
-		}
-	} else if len(spec.Disks) > 0 {
+	if spec.Clone != "" && len(spec.Disks) > 0 {
 		// Clone and full declaration are exclusive (ADR-006 §6): a clone
 		// inherits its disks from the source, so declaring them here
 		// could only ever be ignored.
@@ -80,12 +115,7 @@ func validateSpec(name string, spec *Spec) error {
 		}
 	}
 
-	errs = append(errs, rawErrors(name, spec)...)
-
-	if len(errs) > 0 {
-		return fmt.Errorf("invalid VirtualMachine %q:\n  - %s", name, strings.Join(errs, "\n  - "))
-	}
-	return nil
+	return append(errs, rawErrors(name, spec)...)
 }
 
 // validRunStrategy accepts the three strategies plus the empty value,
