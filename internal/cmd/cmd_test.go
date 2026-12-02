@@ -76,7 +76,10 @@ func (e *testEnv) runWith(t *testing.T, reg *resource.Registry, args ...string) 
 
 func newEnv(t *testing.T) *testEnv {
 	t.Helper()
-	fake := &apitest.Fake{NextIDValue: 105}
+	fake := &apitest.Fake{NextIDValue: 105, Nodes: []api.NodeSummary{
+		{Name: "pve1", Status: "online"},
+		{Name: "pve2", Status: "online"},
+	}}
 	fake.AddGuest(api.GuestSummary{
 		VMID: 100, Name: "web-server", Node: "pve1", Status: "running", MaxCPU: 2, MaxMem: 2048 << 20,
 	}, map[string]any{

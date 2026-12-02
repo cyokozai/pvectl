@@ -54,6 +54,12 @@ type StorageVolume struct {
 	Size    uint64
 }
 
+// NodeSummary is one row of /nodes.
+type NodeSummary struct {
+	Name   string
+	Status string // online | offline | unknown
+}
+
 // GuestRef identifies a guest precisely enough to build API paths.
 type GuestRef struct {
 	VMID int
@@ -144,6 +150,9 @@ type Client interface {
 	GuestExec(ctx context.Context, ref *GuestRef, command []string) (int, error)
 	// GuestExecStatus samples a command previously started by GuestExec.
 	GuestExecStatus(ctx context.Context, ref *GuestRef, pid int) (*ExecStatus, error)
+
+	// ListNodes returns the cluster's nodes. (GET /nodes)
+	ListNodes(ctx context.Context) ([]NodeSummary, error)
 
 	// NextID asks the cluster for the next free vmid.
 	NextID(ctx context.Context) (int, error)

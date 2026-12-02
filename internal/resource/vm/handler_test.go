@@ -41,7 +41,10 @@ func liveConfig() map[string]any {
 }
 
 func seededFake() *apitest.Fake {
-	f := &apitest.Fake{NextIDValue: 105}
+	f := &apitest.Fake{NextIDValue: 105, Nodes: []api.NodeSummary{
+		{Name: "pve1", Status: "online"},
+		{Name: "pve2", Status: "online"},
+	}}
 	f.AddGuest(api.GuestSummary{
 		VMID: 100, Name: "web-server", Node: "pve1", Status: "running",
 		MaxCPU: 2, MaxMem: 2048 * 1024 * 1024, Uptime: 3600, Tags: []string{"prod", "web"},

@@ -677,7 +677,9 @@ spec:
   resources:
     memory: 0
 `
-	_, err := apply(t, seededFake(), invalid, resource.ApplyOptions{})
+	// Without the server, create and update cannot be told apart, so a
+	// client dry-run reports the create-only sizing rules too.
+	_, err := apply(t, seededFake(), invalid, resource.ApplyOptions{DryRun: resource.DryRunClient})
 	if err == nil {
 		t.Fatal("Apply() error = nil, want validation error")
 	}
@@ -685,6 +687,13 @@ spec:
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("validation error %q missing %q", err.Error(), want)
 		}
+	}
+
+	// A real apply stops at what is wrong with every manifest; sizing
+	// is decided only after the live lookup (#71).
+	_, err = apply(t, seededFake(), invalid, resource.ApplyOptions{})
+	if err == nil || !strings.Contains(err.Error(), "targetNode") {
+		t.Fatalf("Apply() error = %v, want the targetNode error", err)
 	}
 }
 

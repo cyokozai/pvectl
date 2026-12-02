@@ -89,6 +89,10 @@ type Fake struct {
 	Migrations []MigrateCall
 	Execs      []ExecCall
 
+	// Nodes is what ListNodes reports. Nil is a cluster with no nodes,
+	// so a test that reaches ListNodes has to seed it.
+	Nodes []api.NodeSummary
+
 	// LXC and storage (M2). Volumes holds storage content per
 	// "node/storage"; seed it with AddVolume.
 	LxcCreates []LxcCreateCall
@@ -482,6 +486,13 @@ func (f *Fake) UpdateLxcConfig(ctx context.Context, ref *api.GuestRef, params ma
 		}
 	}
 	return nil
+}
+
+func (f *Fake) ListNodes(context.Context) ([]api.NodeSummary, error) {
+	if err := f.fail("ListNodes"); err != nil {
+		return nil, err
+	}
+	return append([]api.NodeSummary(nil), f.Nodes...), nil
 }
 
 func (f *Fake) StorageContent(ctx context.Context, node, storage, content string) ([]api.StorageVolume, error) {
