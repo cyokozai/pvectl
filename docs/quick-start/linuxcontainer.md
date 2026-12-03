@@ -128,10 +128,11 @@ Proxmox checks the digest itself.
   wait runs out, the download task may still be running on the node: raise
   `--timeout` and apply again. Once the file is on the storage it is not
   downloaded again.
-- The token needs `Datastore.AllocateTemplate` on the storage, and some
-  Proxmox VE versions also ask for `Sys.Audit` / `Sys.Modify` on the node. A
-  refused download (HTTP 403) names these privileges. The exact set has not
-  been confirmed on a real node yet.
+- The token needs `Datastore.AllocateTemplate` on the storage, and in
+  addition either `Sys.Audit` and `Sys.Modify` on `/`, or `Sys.AccessNetwork`
+  on `/nodes/<node>`. Current Proxmox VE versions always require this. The
+  `PVEAdmin` role has neither, so it is not enough. A refused download
+  (HTTP 403) names these privileges.
 
 `osTemplate` states where the container came from. Proxmox does not record
 it, so it is never compared on update, it is required only when the container

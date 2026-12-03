@@ -167,8 +167,8 @@ func ensureTemplate(ctx context.Context, c api.Client, spec *Spec) error {
 		return nil
 	case isForbidden(err):
 		return fmt.Errorf("%w\n  hint: downloading an OS template needs Datastore.AllocateTemplate on /storage/%s, "+
-			"and some Proxmox VE versions also ask for Sys.Audit and Sys.Modify on /nodes/%s; grant them to the API token, "+
-			"or put the template on the storage yourself and write spec.osTemplate.volid", err, storage, spec.TargetNode)
+			"plus either Sys.Audit and Sys.Modify on /, or Sys.AccessNetwork on /nodes/%s (the PVEAdmin role has neither); "+
+			"grant them to the API token, or put the template on the storage yourself and write spec.osTemplate.volid", err, storage, spec.TargetNode)
 	case isTaskTimeout(err):
 		return fmt.Errorf("%w\n  hint: the download task may still be running on the Proxmox side; raise --timeout and apply again "+
 			"(once the file is on the storage it is not downloaded again)", err)
