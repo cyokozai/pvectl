@@ -11,6 +11,18 @@ LDFLAGS := -s -w \
 PLATFORMS ?= linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
 DIST      ?= dist
 
+# 手元（ホスト）への導入先。既定は sudo 不要な ~/.local/bin。
+# DESTDIR はパッケージ作成などで別の根の下に置くときに使う。
+PREFIX  ?= $(HOME)/.local
+DESTDIR ?=
+BINDIR  := $(DESTDIR)$(PREFIX)/bin
+
+# 開発コンテナは Linux なので、ホストが macOS でもそのまま go build すると
+# Linux のバイナリになる。install / update はホストの uname から
+# GOOS / GOARCH を決めてクロスビルドする（変数で上書きできる）。
+GOOS   ?= $(shell uname -s | tr '[:upper:]' '[:lower:]')
+GOARCH ?= $(shell uname -m | sed -e 's/^x86_64$$/amd64/' -e 's/^aarch64$$/arm64/')
+
 # All targets run inside the dev container (compose service "dev") so
 # the host stays clean. Use HOST=1 to run on the host toolchain instead.
 ifdef HOST
@@ -32,7 +44,7 @@ endif
 # make の最大の弱点なので、既定動作をその解消に充てる。
 .DEFAULT_GOAL := help
 
-.PHONY: help build cross-build test race coverage lint fmt vet check clean dev-up dev-down require-dev
+.PHONY: help build cross-build install update uninstall install-build test race coverage lint fmt vet check clean dev-up dev-down require-dev
 
 # ターゲット名はハードコードせず、`## 説明` が付いた行を走査して一覧にする。
 # 新しいターゲットは `## 説明` を書けば自動で載る（書き忘れると載らない）。
@@ -48,6 +60,10 @@ help: ## このヘルプを表示する
 	@printf '  %-16s %s\n' 'VERSION'   '埋め込むバージョン (既定: git describe / $(VERSION))'
 	@printf '  %-16s %s\n' 'PLATFORMS' 'cross-build の対象 (既定: $(PLATFORMS))'
 	@printf '  %-16s %s\n' 'DIST'      'cross-build の出力先 (既定: $(DIST))'
+	@printf '  %-16s %s\n' 'PREFIX'    'install / update / uninstall の導入先 (既定: $(PREFIX)、バイナリは $$PREFIX/bin)'
+	@printf '  %-16s %s\n' 'DESTDIR'   '導入先の前に付ける根 (パッケージ作成用、既定: 空)'
+	@printf '  %-16s %s\n' 'GOOS'      'install / update で作る OS (既定: ホストの uname -s / $(GOOS))'
+	@printf '  %-16s %s\n' 'GOARCH'    'install / update で作るアーキテクチャ (既定: ホストの uname -m / $(GOARCH))'
 	@printf '  %-16s %s\n' 'NO_COLOR'  'このヘルプの色付けを無効化する'
 
 ##@ ビルド
@@ -66,6 +82,44 @@ cross-build: require-dev ## 全対象プラットフォーム向けにビルド�
 			go build -ldflags "$(LDFLAGS)" \
 			-o $(DIST)/pvectl_$${goos}_$${goarch} ./cmd/pvectl; \
 	done
+
+##@ 手元への導入
+
+# ホスト向けのバイナリを $(DIST)/install/pvectl に作る。ビルドはコンテナ
+# （または HOST=1 でホスト）で行い、導入先へのコピーは必ずホストで行う。
+install-build: require-dev
+	@printf '==> %s/%s 向けにビルドする\n' '$(GOOS)' '$(GOARCH)'
+	$(RUN) env CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) \
+		go build -ldflags "$(LDFLAGS)" -o $(DIST)/install/pvectl ./cmd/pvectl
+
+install: install-build ## ホスト向けにビルドし PREFIX/bin（既定 ~/.local/bin）に入れる
+	install -d '$(BINDIR)'
+	install -m 0755 $(DIST)/install/pvectl '$(BINDIR)/pvectl'
+	@printf '==> %s に入れた\n' '$(BINDIR)/pvectl'
+	@'$(BINDIR)/pvectl' version || true
+	@$(warn-path)
+
+# 未導入なら失敗させる。update が何も無い所に入れるのは PREFIX の指定違いを
+# 隠すため。旧版は pvectl.bak として 1 世代だけ残し、戻せるようにする。
+update: ## 入っている pvectl を今のソースで入れ直す（先に git pull しておく）
+	@test -e '$(BINDIR)/pvectl' || { \
+		printf 'error: %s が見つかりません。初めて入れるときは make install を使ってください。\n' '$(BINDIR)/pvectl' >&2; \
+		printf '  別の場所に入れている場合は PREFIX を指定してください: make update PREFIX=<導入先>\n' >&2; \
+		exit 1; }
+	@printf '==> 旧版: '; '$(BINDIR)/pvectl' version || true
+	@$(MAKE) --no-print-directory install-build
+	cp -p '$(BINDIR)/pvectl' '$(BINDIR)/pvectl.bak'
+	install -m 0755 $(DIST)/install/pvectl '$(BINDIR)/pvectl'
+	@printf '==> 新版: '; '$(BINDIR)/pvectl' version || true
+	@printf '旧版は %s に残した（戻すときは mv で上書き）\n' '$(BINDIR)/pvectl.bak'
+	@$(warn-path)
+
+uninstall: ## PREFIX/bin の pvectl（と pvectl.bak）を消す。設定は残す
+	rm -f '$(BINDIR)/pvectl' '$(BINDIR)/pvectl.bak'
+	@test ! -e '$(HOME)/.pvectl' || printf '設定 %s は残してある（不要なら手で消す）\n' '$(HOME)/.pvectl'
+
+# 導入先が PATH に無ければ警告だけ出す（失敗にはしない）。
+warn-path = case ":$$PATH:" in *':$(PREFIX)/bin:'*) ;; *) printf 'warning: %s が PATH にありません。シェルの設定で PATH に足してください。\n' '$(PREFIX)/bin' >&2 ;; esac
 
 ##@ テスト・検査
 

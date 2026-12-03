@@ -35,6 +35,16 @@ go install github.com/cyokozai/pvectl/cmd/pvectl@latest
 
 どちらも使えない場合は、コンテナでクロスビルドするか、コンテナ内で実行する — [quick-start](docs/quick-start/README.jp.md) を参照。
 
+リポジトリを clone してある場合は、`make install` で手元の OS・アーキテクチャ向けにビルドし、
+`~/.local/bin` に入れられる（ビルドは開発コンテナで行うので先に `make dev-up`。ホストの Go を使うなら `HOST=1`。
+導入先は `PREFIX=` で変える）。
+
+```bash
+make install     # このホスト向けにビルドして $PREFIX/bin に入れる
+git pull && make update   # 今のソースで入れ直す。旧版は pvectl.bak に残る
+make uninstall   # pvectl と pvectl.bak を消す。~/.pvectl は残る
+```
+
 ## 動作例
 
 ```yaml
