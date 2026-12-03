@@ -485,14 +485,17 @@ func warnUnkept(p *initPrompter, interactive bool, path string) error {
 	return nil
 }
 
-// warnOpenDir warns when the config directory is open to other users.
-// It is not changed: with --config it may be a directory the user
-// shares on purpose.
+// warnOpenDir warns when pvectl's own default config directory (~/.pvectl)
+// is open to other users. Any other directory (--config, PVECTL_CONFIG,
+// $HOME, /tmp) is not pvectl's to judge: it may be shared on purpose, and
+// the file itself is written 0600. Nothing is changed.
 func warnOpenDir(out io.Writer, dir string) {
+	def, err := config.DefaultConfigDir()
+	if err != nil || filepath.Clean(dir) != filepath.Clean(def) {
+		return
+	}
 	st, err := os.Stat(dir)
-	// Only a directory the user owns and can tighten is warned about; a
-	// shared one (sticky, e.g. /tmp) or another user's must not be chmod'ed.
-	if err != nil || st.Mode().Perm()&0o077 == 0 || !canTightenDir(st) {
+	if err != nil || st.Mode().Perm()&0o077 == 0 {
 		return
 	}
 	fmt.Fprintf(out, "Warning: %s is accessible by other users (mode %o); consider: chmod 700 %s\n",

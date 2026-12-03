@@ -498,10 +498,13 @@ func TestConfigInitExistingFileChecks(t *testing.T) {
 		}
 	})
 
-	t.Run("an open directory is warned about and left alone", func(t *testing.T) {
+	t.Run("an open default directory is warned about and left alone", func(t *testing.T) {
 		e := newInitEnv(t)
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		dir := filepath.Join(home, ".pvectl")
+		e.configPath = filepath.Join(dir, "config")
 		e.writeExisting(t, testConfig)
-		dir := filepath.Dir(e.configPath)
 		if err := os.Chmod(dir, 0755); err != nil {
 			t.Fatal(err)
 		}
@@ -515,6 +518,26 @@ func TestConfigInitExistingFileChecks(t *testing.T) {
 		assertMode(t, dir, 0755)
 		assertMode(t, e.configPath, 0600)
 	})
+
+	for name, mode := range map[string]os.FileMode{"0755": 0755, "1777": 0777 | os.ModeSticky} {
+		t.Run("a --config directory ("+name+") is not warned about", func(t *testing.T) {
+			e := newInitEnv(t)
+			t.Setenv("HOME", t.TempDir())
+			e.writeExisting(t, testConfig)
+			dir := filepath.Dir(e.configPath)
+			if err := os.Chmod(dir, mode); err != nil {
+				t.Fatal(err)
+			}
+			err := e.run(t, "", false, "--server", "https://lab.example.com:8006", "--token", initTestToken, "--name", "lab")
+			if err != nil {
+				t.Fatalf("init: %v", err)
+			}
+			if strings.Contains(e.screen(), "accessible by other users") || strings.Contains(e.screen(), "chmod") {
+				t.Errorf("unexpected directory warning:\n%s", e.screen())
+			}
+			assertMode(t, e.configPath, 0600)
+		})
+	}
 }
 
 func TestConfigInitFlags(t *testing.T) {
