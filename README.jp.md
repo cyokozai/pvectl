@@ -49,7 +49,10 @@ make uninstall   # pvectl と pvectl.bak を消す。~/.pvectl は残る
 `~/.pvectl/config`（モード 0600）に書く。
 
 ```bash
-pvectl config init
+pvectl config init      # 対話で聞く。トークンは画面に出ない
+# スクリプトでは、トークンをコマンド行とシェルの履歴に残さない:
+PVECTL_TOKEN="$(cat ~/pve-token)" pvectl config init --server https://pve.example.com:8006
+pass show pve/token | pvectl config init --server https://pve.example.com:8006 --token-stdin
 ```
 
 ## 動作例

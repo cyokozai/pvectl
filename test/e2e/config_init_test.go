@@ -32,10 +32,14 @@ func TestConfigInitAgainstFake(t *testing.T) {
 	}
 
 	t.Run("a wrong token is caught and nothing is saved", func(t *testing.T) {
+		const wrongSecret = "deadbeef-wrong-secret-0000"
 		out, err := run("config", "init", "--server", s.URL(), "--name", "fake",
-			"--token", "ci@pam!pvectl=wrong")
+			"--token", "ci@pam!pvectl="+wrongSecret)
 		if err == nil {
 			t.Fatalf("expected the connection check to fail; output:\n%s", out)
+		}
+		if strings.Contains(out+err.Error(), wrongSecret) {
+			t.Errorf("token secret leaked:\n%s\n%v", out, err)
 		}
 		cfg, lerr := config.Load(path)
 		if lerr != nil || len(cfg.Contexts) != 0 {
@@ -47,6 +51,9 @@ func TestConfigInitAgainstFake(t *testing.T) {
 		out, err := run("config", "init", "--server", s.URL(), "--name", "fake", "--token", token)
 		if err != nil {
 			t.Fatalf("init: %v\n%s", err, out)
+		}
+		if secret := token[strings.Index(token, "=")+1:]; strings.Contains(out, secret) {
+			t.Errorf("token secret leaked:\n%s", out)
 		}
 		if !strings.Contains(out, "Proxmox VE "+pvefake.FakeVersion) {
 			t.Errorf("version not reported:\n%s", out)

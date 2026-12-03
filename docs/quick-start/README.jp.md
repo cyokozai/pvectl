@@ -83,17 +83,27 @@ pvectl は `~/.pvectl/config` を読む（`--config` または `PVECTL_CONFIG` �
 
 ```bash
 pvectl config init
-# 質問なしで（スクリプトなど、標準入力が端末でないとき）:
-pvectl config init --server https://pve.example.com:8006 \
-  --token 'admin@pam!pvectl=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx' \
-  --name production [--insecure-skip-tls-verify] [--set-current] \
-  [--overwrite] [--skip-verify-connection]
+# 質問なしで（スクリプトなど）。トークンは環境変数から渡すか……
+PVECTL_TOKEN="$(cat ~/pve-token)" pvectl config init \
+  --server https://pve.example.com:8006 --name production
+# ……標準入力から渡す（このときは何も聞かない）
+pass show pve/token | pvectl config init \
+  --server https://pve.example.com:8006 --name production --token-stdin
+# ほかのフラグ: --insecure-skip-tls-verify --set-current --overwrite --skip-verify-connection
 ```
 
-フラグで渡した値は聞き直さない。標準入力が端末でないときは何も聞かず、
-`--server` と `--token` が必須になり、接続の確認に失敗するとエラーになり、
-既存の名前を置き換えるには `--overwrite` が要る。`--token` で渡したトークンは
-シェルの履歴に残るので、共用の機械では対話の入力を使う。
+フラグで渡した値は聞き直さない。トークンは `--token`、`--token-stdin`、
+`PVECTL_TOKEN` の順に探し、どれも無いときだけ聞く。`--token` も使えるが、
+トークンがシェルの履歴に残る。標準入力が端末でないとき（または `--token-stdin`
+のとき）は何も聞かず、`--server` とトークンが必須になり、接続の確認に失敗すると
+エラーになり、既存の名前を置き換えるには `--overwrite` が要る。
+
+質問・警告・案内は標準エラー出力に出る。次のときは警告する: サーバーが `http://`
+のとき（トークンが暗号化されずに流れる）、設定ファイルのディレクトリを他の
+ユーザーが読めるとき、置き換える node / user を他のコンテキストも使っているとき、
+既存のファイルにコメントや pvectl の知らないキーがあるとき（保存すると消える）。
+ファイルは権限 0600 で原子的に置き換える。ファイルが symlink なら、リンク先を
+置き換えてリンクは残す。
 
 手で書く場合は次の形にする。
 

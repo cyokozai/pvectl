@@ -84,18 +84,28 @@ taken is replaced only after you confirm.
 
 ```bash
 pvectl config init
-# without questions, e.g. from a script (stdin is not a terminal):
-pvectl config init --server https://pve.example.com:8006 \
-  --token 'admin@pam!pvectl=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx' \
-  --name production [--insecure-skip-tls-verify] [--set-current] \
-  [--overwrite] [--skip-verify-connection]
+# without questions, e.g. from a script — the token from the environment...
+PVECTL_TOKEN="$(cat ~/pve-token)" pvectl config init \
+  --server https://pve.example.com:8006 --name production
+# ...or from stdin (nothing else is asked)
+pass show pve/token | pvectl config init \
+  --server https://pve.example.com:8006 --name production --token-stdin
+# other flags: --insecure-skip-tls-verify --set-current --overwrite --skip-verify-connection
 ```
 
-Values given as flags are not asked again. When stdin is not a terminal,
-nothing is asked: `--server` and `--token` are required, a failed connection
-check is an error, and an existing name needs `--overwrite`. A token passed
-with `--token` stays in your shell history, so prefer the prompt on a shared
-machine.
+Values given as flags are not asked again. The token comes from `--token`,
+then `--token-stdin`, then `PVECTL_TOKEN`, and is asked for only when none is
+set; `--token` also exists but leaves the token in your shell history. When
+stdin is not a terminal (or with `--token-stdin`), nothing is asked:
+`--server` and a token are required, a failed connection check is an error,
+and an existing name needs `--overwrite`.
+
+Questions, warnings and hints go to stderr. init warns when the server uses
+`http://` (the token travels unencrypted), when the config directory is open to
+other users, when an overwritten node or user is shared with other contexts,
+and when the existing file has comments or keys pvectl does not know — those
+are not kept when the file is saved. The file is replaced atomically with mode
+0600; if it is a symlink, the link's target is replaced and the link is kept.
 
 To write the file by hand instead:
 

@@ -3,11 +3,15 @@ package cmd
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
 	"net/url"
 	"os"
+	"os/signal"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -31,33 +35,27 @@ var (
 	// initReadSecret reads one line without echoing it. br is the
 	// buffered reader the other questions share, for fallbacks that
 	// read lines from it.
-	initReadSecret = func(in io.Reader, br *bufio.Reader) (string, error) {
-		f, ok := in.(*os.File)
-		if !ok {
-			return readLine(br)
-		}
-		b, err := term.ReadPassword(int(f.Fd()))
-		if err != nil {
-			return "", err
-		}
-		return strings.TrimSpace(string(b)), nil
-	}
+	initReadSecret = readSecretFromTerminal
 )
+
+// tokenEnv lets the token stay out of shell history and argv.
+const tokenEnv = "PVECTL_TOKEN"
 
 // verifyTimeout bounds the connection check so an unreachable host does
 // not hang the wizard.
 const verifyTimeout = 20 * time.Second
 
 type configInitOptions struct {
-	server       string
-	token        string
-	insecure     bool
-	name         string
-	setCurrent   bool
-	overwrite    bool
-	skipVerify   bool
-	insecureSet  bool
-	setCurrentOK bool // --set-current was given (true or false)
+	server      string
+	token       string
+	tokenStdin  bool
+	insecure    bool
+	name        string
+	setCurrent  bool
+	overwrite   bool
+	skipVerify  bool
+	insecureSet bool // --insecure-skip-tls-verify was given
+	currentSet  bool // --set-current was given (true or false)
 }
 
 func newConfigInitCmd(f *cliopt.Factory) *cobra.Command {
@@ -70,28 +68,35 @@ TLS verification and context name. The token is checked against the
 server (GET /version) before anything is saved.
 
 Every answer can also be given as a flag; values given as flags are not
-asked again. When stdin is not a terminal, nothing is asked: --server and
---token are then required.
+asked again. The token is taken from --token, then --token-stdin, then
+the PVECTL_TOKEN environment variable, and asked for (hidden) only when
+none is set. When stdin is not a terminal, or with --token-stdin,
+nothing is asked: --server and a token are then required.
 
 The new node, user and context share the context name and are added to
 the existing config file (--config, PVECTL_CONFIG, default
-~/.pvectl/config). The file is written with mode 0600.`,
-		Example: `  # Answer the questions
+~/.pvectl/config). The file is replaced atomically with mode 0600.
+Questions, warnings and hints go to stderr; stdout stays empty.`,
+		Example: `  # Answer the questions (the token is not echoed)
   pvectl config init
 
-  # Without questions (e.g. from a script)
-  pvectl config init --server https://pve.example.com:8006 \
-    --token 'root@pam!pvectl=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx' --name home`,
+  # Without questions: the token from the environment...
+  PVECTL_TOKEN="$(cat ~/pve-token)" pvectl config init --server https://pve.example.com:8006 --name home
+
+  # ...or from stdin
+  pass show pve/token | pvectl config init --server https://pve.example.com:8006 --token-stdin`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			o.insecureSet = cmd.Flags().Changed("insecure-skip-tls-verify")
-			o.setCurrentOK = cmd.Flags().Changed("set-current")
+			o.currentSet = cmd.Flags().Changed("set-current")
 			return runConfigInit(cmd, f, o)
 		},
 	}
 	fl := cmd.Flags()
 	fl.StringVar(&o.server, "server", "", "Proxmox VE URL, e.g. https://pve.example.com:8006")
-	fl.StringVar(&o.token, "token", "", "API token in the form user@realm!tokenid=secret")
+	fl.StringVar(&o.token, "token", "",
+		"API token user@realm!tokenid=secret; it stays in your shell history, prefer --token-stdin or PVECTL_TOKEN")
+	fl.BoolVar(&o.tokenStdin, "token-stdin", false, "read the API token from the first line of stdin and ask nothing")
 	fl.BoolVar(&o.insecure, "insecure-skip-tls-verify", false, "do not verify the server's TLS certificate")
 	fl.StringVar(&o.name, "name", "", "context name (default: the server's host name)")
 	fl.BoolVar(&o.setCurrent, "set-current", false, "make the new context the current context")
@@ -175,67 +180,142 @@ func readLine(br *bufio.Reader) (string, error) {
 		if errors.Is(err, io.EOF) && line != "" {
 			return strings.TrimSpace(line), nil
 		}
-		if errors.Is(err, io.EOF) {
-			return "", fmt.Errorf("input ended before all questions were answered: %w", io.ErrUnexpectedEOF)
-		}
-		return "", err
+		return "", wrapInputEOF(err)
 	}
 	return strings.TrimSpace(line), nil
 }
 
+// wrapInputEOF turns the end of input (Ctrl-D, a closed pipe) into one
+// message, whichever reader saw it.
+func wrapInputEOF(err error) error {
+	if errors.Is(err, io.EOF) {
+		return fmt.Errorf("input ended before all questions were answered: %w", io.ErrUnexpectedEOF)
+	}
+	return err
+}
+
+// readSecretFromTerminal reads a line with echo off. While echo is off a
+// Ctrl-C would otherwise leave the terminal silent after pvectl exits,
+// so SIGINT restores the terminal before exiting.
+func readSecretFromTerminal(in io.Reader, br *bufio.Reader) (string, error) {
+	f, ok := in.(*os.File)
+	if !ok || !term.IsTerminal(int(f.Fd())) {
+		return readLine(br)
+	}
+	fd := int(f.Fd())
+	state, err := term.GetState(fd)
+	if err != nil {
+		return "", err
+	}
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, os.Interrupt)
+	done := make(chan struct{})
+	defer func() {
+		signal.Stop(sig)
+		close(done)
+	}()
+	go func() {
+		select {
+		case <-sig:
+			_ = term.Restore(fd, state)
+			fmt.Fprintln(os.Stderr)
+			os.Exit(130)
+		case <-done:
+		}
+	}()
+
+	b, err := term.ReadPassword(fd)
+	if err != nil {
+		return "", wrapInputEOF(err)
+	}
+	return strings.TrimSpace(string(b)), nil
+}
+
 func runConfigInit(cmd *cobra.Command, f *cliopt.Factory, o *configInitOptions) error {
-	out := cmd.OutOrStdout()
+	out := cmd.ErrOrStderr()
 	stdin := cmd.InOrStdin()
-	interactive := initIsTerminal(stdin)
+	if o.token != "" && o.tokenStdin {
+		return errors.New("--token and --token-stdin cannot be used together")
+	}
+	interactive := !o.tokenStdin && initIsTerminal(stdin)
+	p := &initPrompter{in: stdin, br: bufio.NewReader(stdin), out: out}
 
 	path, err := f.ConfigFilePath()
 	if err != nil {
 		return err
 	}
-	cfg, err := config.Load(path)
+
+	// The existing file is checked before any question, so nobody types
+	// a token only to learn the file cannot be written.
+	cfg, newFile, err := loadForInit(path)
 	if err != nil {
 		return err
 	}
-	_, statErr := os.Stat(path)
-	newFile := os.IsNotExist(statErr)
+	if !newFile {
+		if err := warnUnkept(p, interactive, path); err != nil {
+			return err
+		}
+	}
+	warnOpenDir(out, filepath.Dir(path))
 
 	// Flags are checked first, so a bad flag fails before any question.
-	if o.server != "" {
-		if err := checkServerURL(o.server); err != nil {
+	server := strings.TrimSuffix(strings.TrimSpace(o.server), "/")
+	if server != "" {
+		if err := checkServerURL(server); err != nil {
 			return fmt.Errorf("--server: %w", err)
 		}
 	}
-	if o.token != "" {
-		if err := checkToken(o.token); err != nil {
+	token := o.token
+	if token != "" {
+		if err := api.ValidateToken(token); err != nil {
 			return fmt.Errorf("--token: %w", err)
 		}
 	}
 	if !interactive {
 		var missing []string
-		if o.server == "" {
+		if server == "" {
 			missing = append(missing, "--server")
 		}
-		if o.token == "" {
-			missing = append(missing, "--token")
+		if token == "" && !o.tokenStdin && os.Getenv(tokenEnv) == "" {
+			missing = append(missing, "a token (--token-stdin, "+tokenEnv+" or --token)")
 		}
 		if len(missing) > 0 {
-			return fmt.Errorf("stdin is not a terminal, so nothing can be asked; pass %s", strings.Join(missing, " and "))
+			return fmt.Errorf("nothing can be asked (stdin is not a terminal, or --token-stdin is set); pass %s",
+				strings.Join(missing, " and "))
+		}
+	}
+	if o.tokenStdin {
+		line, err := readLine(p.br)
+		if err != nil || line == "" {
+			return errors.New("--token-stdin: no token on stdin")
+		}
+		if err := api.ValidateToken(line); err != nil {
+			return fmt.Errorf("--token-stdin: %w", err)
+		}
+		token = line
+	}
+	if token == "" {
+		if env := os.Getenv(tokenEnv); env != "" {
+			if err := api.ValidateToken(env); err != nil {
+				return fmt.Errorf("%s: %w", tokenEnv, err)
+			}
+			token = env
 		}
 	}
 
-	p := &initPrompter{in: stdin, br: bufio.NewReader(stdin), out: out}
-
-	server := o.server
 	if server == "" {
-		if server, err = p.ask("Proxmox VE server URL (e.g. https://pve.example.com:8006): ", checkServerURL); err != nil {
+		answer, err := p.ask("Proxmox VE server URL (e.g. https://pve.example.com:8006): ", checkServerURL)
+		if err != nil {
 			return err
 		}
+		server = strings.TrimSuffix(answer, "/")
 	}
-	server = strings.TrimSuffix(server, "/")
+	if strings.HasPrefix(server, "http://") {
+		fmt.Fprintf(out, "Warning: %s uses http://; the API token is sent unencrypted.\n", server)
+	}
 
-	token := o.token
 	if token == "" {
-		if token, err = p.askSecret("API token (user@realm!tokenid=secret, input is hidden): ", checkToken); err != nil {
+		if token, err = p.askSecret("API token (user@realm!tokenid=secret, input is hidden): ", api.ValidateToken); err != nil {
 			return err
 		}
 	}
@@ -253,7 +333,7 @@ func runConfigInit(cmd *cobra.Command, f *cliopt.Factory, o *configInitOptions) 
 			"anyone between you and the server can read the API token.")
 	}
 
-	name := o.name
+	name := strings.TrimSpace(o.name)
 	if name == "" {
 		def := defaultContextName(server)
 		if interactive {
@@ -271,18 +351,28 @@ func runConfigInit(cmd *cobra.Command, f *cliopt.Factory, o *configInitOptions) 
 		return fmt.Errorf("--name: %w", err)
 	}
 
-	if taken := takenEntries(cfg, name); len(taken) > 0 && !o.overwrite {
+	if taken := takenEntries(cfg, name); len(taken) > 0 {
 		what := strings.Join(taken, ", ")
-		if !interactive {
+		shared := sharedUses(cfg, name)
+		switch {
+		case o.overwrite:
+			for _, s := range shared {
+				fmt.Fprintf(out, "Warning: %s; --overwrite changes it for them too.\n", s)
+			}
+		case !interactive:
 			return fmt.Errorf("%s named %q already exists in %s; pass --overwrite to replace it, or choose another --name",
 				what, name, path)
-		}
-		ok, err := p.confirm(fmt.Sprintf("A %s named %q already exists. Overwrite it?", what, name), false)
-		if err != nil {
-			return err
-		}
-		if !ok {
-			return fmt.Errorf("aborted: %s %q was kept; %s was not changed", what, name, path)
+		default:
+			for _, s := range shared {
+				fmt.Fprintf(out, "Note: %s.\n", s)
+			}
+			ok, err := p.confirm(fmt.Sprintf("A %s named %q already exists. Overwrite it?", what, name), false)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return fmt.Errorf("aborted: %s %q was kept; %s was not changed", what, name, path)
+			}
 		}
 	}
 
@@ -292,15 +382,26 @@ func runConfigInit(cmd *cobra.Command, f *cliopt.Factory, o *configInitOptions) 
 	if !o.skipVerify {
 		fmt.Fprintf(out, "Checking the connection to %s ...\n", server)
 		version, err := verifyConnection(cmd.Context(), f, node, user)
+		hint := ""
+		if err != nil && !insecure && isCertError(err) {
+			hint = "the server's TLS certificate could not be verified; if it is self-signed, " +
+				"rerun with --insecure-skip-tls-verify (or answer no to the TLS question)"
+		}
 		switch {
 		case err == nil && version != "":
 			fmt.Fprintf(out, "Connected: Proxmox VE %s.\n", version)
 		case err == nil:
 			fmt.Fprintln(out, "Connected.")
 		case !interactive:
+			if hint != "" {
+				return fmt.Errorf("connection check failed: %w\n(%s)", err, hint)
+			}
 			return fmt.Errorf("connection check failed: %w\n(pass --skip-verify-connection to save without checking)", err)
 		default:
 			fmt.Fprintf(out, "Connection check failed: %v\n", err)
+			if hint != "" {
+				fmt.Fprintf(out, "Hint: %s.\n", hint)
+			}
 			save, cerr := p.confirm("Save the context anyway?", false)
 			if cerr != nil {
 				return cerr
@@ -316,7 +417,7 @@ func runConfigInit(cmd *cobra.Command, f *cliopt.Factory, o *configInitOptions) 
 	case newFile || cfg.CurrentContext == "" || cfg.CurrentContext == name:
 		// Nothing to switch away from.
 		setCurrent = true
-	case !o.setCurrentOK && interactive:
+	case !o.currentSet && interactive:
 		if setCurrent, err = p.confirm(fmt.Sprintf("Make it the current context (now %q)?", cfg.CurrentContext), true); err != nil {
 			return err
 		}
@@ -325,12 +426,6 @@ func runConfigInit(cmd *cobra.Command, f *cliopt.Factory, o *configInitOptions) 
 	upsertContext(cfg, name, node, user)
 	if setCurrent {
 		cfg.CurrentContext = name
-	}
-	if cfg.APIVersion == "" {
-		cfg.APIVersion = "v1"
-	}
-	if cfg.Kind == "" {
-		cfg.Kind = "Config"
 	}
 	if err := cfg.Validate(); err != nil {
 		return fmt.Errorf("not saved, the result would be invalid: %w", err)
@@ -347,6 +442,59 @@ func runConfigInit(cmd *cobra.Command, f *cliopt.Factory, o *configInitOptions) 
 	}
 	fmt.Fprintln(out, "Tip: enable shell completion with `pvectl completion <bash|zsh|fish|powershell> --help`.")
 	return nil
+}
+
+// loadForInit loads and validates the existing file. A missing file is
+// a new, empty config.
+func loadForInit(path string) (cfg *config.Config, newFile bool, err error) {
+	if _, statErr := os.Stat(path); os.IsNotExist(statErr) {
+		return config.NewConfig(), true, nil
+	}
+	cfg, err = config.Load(path)
+	if err != nil {
+		return nil, false, err
+	}
+	if err := cfg.Validate(); err != nil {
+		return nil, false, fmt.Errorf("the existing config file %s needs fixing before init can add to it: %w", path, err)
+	}
+	return cfg, false, nil
+}
+
+// warnUnkept tells, before any question, that saving will drop the
+// file's comments and unknown keys. On a terminal it asks to go on.
+func warnUnkept(p *initPrompter, interactive bool, path string) error {
+	data, err := os.ReadFile(path) //nolint:gosec // the user's own config file
+	if err != nil {
+		return err
+	}
+	unkept, err := config.UnkeptContent(data)
+	if err != nil || !unkept {
+		return err
+	}
+	fmt.Fprintf(p.out, "Warning: Comments and unknown fields in %s will not be kept when it is saved.\n", path)
+	if !interactive {
+		return nil
+	}
+	ok, err := p.confirm("Continue?", false)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("aborted: %s was not changed", path)
+	}
+	return nil
+}
+
+// warnOpenDir warns when the config directory is open to other users.
+// It is not changed: with --config it may be a directory the user
+// shares on purpose.
+func warnOpenDir(out io.Writer, dir string) {
+	st, err := os.Stat(dir)
+	if err != nil || st.Mode().Perm()&0o077 == 0 {
+		return
+	}
+	fmt.Fprintf(out, "Warning: %s is accessible by other users (mode %o); consider: chmod 700 %s\n",
+		dir, st.Mode().Perm(), dir)
 }
 
 // verifyConnection makes one read-only call with the new credentials.
@@ -377,29 +525,25 @@ func verifyConnection(ctx context.Context, f *cliopt.Factory, node config.Node, 
 	return v, nil
 }
 
+// isCertError recognises a failed certificate check. The SDK does not
+// always keep the error chain, so the message is checked as well.
+func isCertError(err error) bool {
+	var (
+		verr  *tls.CertificateVerificationError
+		uaerr x509.UnknownAuthorityError
+		herr  x509.HostnameError
+		cierr x509.CertificateInvalidError
+	)
+	if errors.As(err, &verr) || errors.As(err, &uaerr) || errors.As(err, &herr) || errors.As(err, &cierr) {
+		return true
+	}
+	return strings.Contains(err.Error(), "x509:") || strings.Contains(err.Error(), "certificate")
+}
+
 func checkServerURL(s string) error {
 	u, err := url.Parse(strings.TrimSpace(s))
 	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
 		return fmt.Errorf("%q is not a server URL; it must start with https:// (e.g. https://pve.example.com:8006)", s)
-	}
-	return nil
-}
-
-// checkToken accepts the form Proxmox VE shows when a token is created:
-// user@realm!tokenid=secret.
-func checkToken(s string) error {
-	bad := fmt.Errorf("the API token must have the form user@realm!tokenid=secret")
-	id, secret, ok := strings.Cut(s, "=")
-	if !ok || secret == "" || strings.ContainsAny(s, " \t") {
-		return bad
-	}
-	userRealm, tokenID, ok := strings.Cut(id, "!")
-	if !ok || tokenID == "" {
-		return bad
-	}
-	user, realm, ok := strings.Cut(userRealm, "@")
-	if !ok || user == "" || realm == "" {
-		return bad
 	}
 	return nil
 }
@@ -433,6 +577,31 @@ func takenEntries(cfg *config.Config, name string) []string {
 		taken = append(taken, "user")
 	}
 	return taken
+}
+
+// sharedUses describes the other contexts that point at the node or the
+// user called name, which an overwrite changes as well.
+func sharedUses(cfg *config.Config, name string) []string {
+	var nodeUsers, userUsers []string
+	for _, c := range cfg.Contexts {
+		if c.Name == name {
+			continue
+		}
+		if c.Context.Node == name {
+			nodeUsers = append(nodeUsers, c.Name)
+		}
+		if c.Context.User == name {
+			userUsers = append(userUsers, c.Name)
+		}
+	}
+	var out []string
+	if len(nodeUsers) > 0 && cfg.GetNode(name) != nil {
+		out = append(out, fmt.Sprintf("node %q is also used by contexts: %s", name, strings.Join(nodeUsers, ", ")))
+	}
+	if len(userUsers) > 0 && cfg.GetUser(name) != nil {
+		out = append(out, fmt.Sprintf("user %q is also used by contexts: %s", name, strings.Join(userUsers, ", ")))
+	}
+	return out
 }
 
 // upsertContext stores a node, a user and a context, all called name.

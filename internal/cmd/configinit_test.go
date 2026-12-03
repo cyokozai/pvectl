@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"io"
 	"os"
@@ -17,7 +19,12 @@ import (
 	"github.com/cyokozai/pvectl/internal/config"
 )
 
-const initTestToken = "root@pam!init=11111111-2222-3333-4444-555555555555"
+// initTestSecret is the secret half of initTestToken. No output may
+// ever contain it.
+const (
+	initTestSecret = "11111111-2222-3333-4444-555555555555"
+	initTestToken  = "root@pam!init=" + initTestSecret
+)
 
 // initEnv drives `pvectl config init` with a scripted keyboard.
 type initEnv struct {
@@ -33,6 +40,7 @@ type initEnv struct {
 
 func newInitEnv(t *testing.T) *initEnv {
 	t.Helper()
+	t.Setenv("PVECTL_TOKEN", "")
 	return &initEnv{
 		// A directory that does not exist yet, so init has to create it.
 		configPath: filepath.Join(t.TempDir(), "pvectl", "config"),
@@ -66,8 +74,22 @@ func (e *initEnv) run(t *testing.T, stdin string, interactive bool, args ...stri
 	root.SetOut(&e.stdout)
 	root.SetErr(&e.stderr)
 	root.SetArgs(append([]string{"--config", e.configPath, "config", "init"}, args...))
-	return root.Execute()
+	err := root.Execute()
+
+	// Whatever happened, the token's secret must not have been printed.
+	all := e.stdout.String() + e.stderr.String()
+	if err != nil {
+		all += err.Error()
+	}
+	if strings.Contains(all, initTestSecret) {
+		t.Errorf("token secret leaked into the output:\n%s", all)
+	}
+	return err
 }
+
+// screen is what the person at the terminal saw: questions, warnings
+// and hints all go to stderr.
+func (e *initEnv) screen() string { return e.stderr.String() }
 
 func (e *initEnv) writeExisting(t *testing.T, content string) {
 	t.Helper()
@@ -88,6 +110,24 @@ func (e *initEnv) load(t *testing.T) *config.Config {
 	return cfg
 }
 
+func (e *initEnv) assertNotWritten(t *testing.T) {
+	t.Helper()
+	if _, err := os.Stat(e.configPath); !os.IsNotExist(err) {
+		t.Errorf("config file was written")
+	}
+}
+
+func (e *initEnv) assertUnchanged(t *testing.T, want string) {
+	t.Helper()
+	data, err := os.ReadFile(e.configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != want {
+		t.Errorf("file changed:\n%s", data)
+	}
+}
+
 func lines(s ...string) string { return strings.Join(s, "\n") + "\n" }
 
 func TestConfigInitNewFile(t *testing.T) {
@@ -99,7 +139,7 @@ func TestConfigInitNewFile(t *testing.T) {
 		"",                              // context name: default from host
 	)
 	if err := e.run(t, in, true); err != nil {
-		t.Fatalf("init: %v\nstdout:\n%s", err, e.stdout.String())
+		t.Fatalf("init: %v\nscreen:\n%s", err, e.screen())
 	}
 
 	cfg := e.load(t)
@@ -120,15 +160,15 @@ func TestConfigInitNewFile(t *testing.T) {
 		t.Errorf("token = %q", rc.User.Token)
 	}
 
-	out := e.stdout.String()
-	if strings.Contains(out, "Make it the current context") {
-		t.Errorf("a new file must not ask about current-context:\n%s", out)
+	screen := e.screen()
+	if strings.Contains(screen, "Make it the current context") {
+		t.Errorf("a new file must not ask about current-context:\n%s", screen)
 	}
-	if !strings.Contains(out, "pvectl completion") {
-		t.Errorf("missing completion hint:\n%s", out)
+	if !strings.Contains(screen, "pvectl completion") {
+		t.Errorf("missing completion hint:\n%s", screen)
 	}
-	if strings.Contains(out, "11111111-2222") {
-		t.Errorf("token secret echoed to stdout:\n%s", out)
+	if e.stdout.Len() != 0 {
+		t.Errorf("stdout must stay empty, got:\n%s", e.stdout.String())
 	}
 
 	// The connection was checked with the entered values, once.
@@ -154,10 +194,9 @@ func TestConfigInitAppendsToExisting(t *testing.T) {
 		"n",   // keep current-context
 	)
 	if err := e.run(t, in, true); err != nil {
-		t.Fatalf("init: %v\nstdout:\n%s", err, e.stdout.String())
+		t.Fatalf("init: %v\nscreen:\n%s", err, e.screen())
 	}
-
-	t.Logf("screen (answers are not echoed by the scripted input):\n%s", e.stdout.String())
+	t.Logf("screen (answers are not echoed by the scripted input):\n%s", e.screen())
 
 	cfg := e.load(t)
 	if got := strings.Join(cfg.ContextNames(), ","); got != "production,development,lab" {
@@ -173,8 +212,8 @@ func TestConfigInitAppendsToExisting(t *testing.T) {
 	if u := cfg.GetUser("admin@pam"); u == nil || u.User.Token != "admin@pam!ci=secret" {
 		t.Errorf("existing user changed: %+v", u)
 	}
-	if !strings.Contains(e.stdout.String(), "Warning") {
-		t.Errorf("skipping TLS verification must warn:\n%s", e.stdout.String())
+	if !strings.Contains(e.screen(), "Warning") {
+		t.Errorf("skipping TLS verification must warn:\n%s", e.screen())
 	}
 }
 
@@ -187,6 +226,20 @@ func TestConfigInitSetsCurrentWhenAsked(t *testing.T) {
 	}
 	if cur := e.load(t).CurrentContext; cur != "lab" {
 		t.Errorf("current-context = %q, want lab", cur)
+	}
+}
+
+func TestConfigInitWarnsOnPlainHTTP(t *testing.T) {
+	e := newInitEnv(t)
+	err := e.run(t, "", false, "--server", "http://pve1.example.com:8006", "--token", initTestToken)
+	if err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	if !strings.Contains(e.screen(), "unencrypted") {
+		t.Errorf("http:// must warn that the token travels unencrypted:\n%s", e.screen())
+	}
+	if e.load(t).GetContext("pve1.example.com") == nil {
+		t.Error("http:// must still be saved")
 	}
 }
 
@@ -203,7 +256,7 @@ func TestConfigInitOverwrite(t *testing.T) {
 			"n", // keep current-context
 		)
 		if err := e.run(t, in, true); err != nil {
-			t.Fatalf("init: %v\nstdout:\n%s", err, e.stdout.String())
+			t.Fatalf("init: %v\nscreen:\n%s", err, e.screen())
 		}
 		cfg := e.load(t)
 		if got := strings.Join(cfg.ContextNames(), ","); got != "production,development" {
@@ -231,12 +284,64 @@ func TestConfigInitOverwrite(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected an error when overwrite is declined")
 		}
-		data, _ := os.ReadFile(e.configPath)
-		if string(data) != testConfig {
-			t.Errorf("file changed:\n%s", data)
-		}
+		e.assertUnchanged(t, testConfig)
 		if e.clientUsed != 0 {
 			t.Errorf("connection checked after the user declined")
+		}
+	})
+}
+
+// A node and a user called "lab" that two other contexts point at.
+const sharedConfig = `apiVersion: v1
+kind: Config
+users:
+  - name: lab
+    user:
+      token: lab@pve!old=old-secret
+nodes:
+  - name: lab
+    node:
+      server: https://lab.example.com:8006
+contexts:
+  - name: admin
+    context:
+      user: lab
+      node: lab
+  - name: ro
+    context:
+      user: lab
+      node: lab
+current-context: admin
+`
+
+func TestConfigInitSharedEntries(t *testing.T) {
+	const want = `node "lab" is also used by contexts: admin, ro`
+
+	t.Run("interactive confirmation names the other contexts", func(t *testing.T) {
+		e := newInitEnv(t)
+		e.writeExisting(t, sharedConfig)
+		in := lines("https://lab2.example.com:8006", initTestToken, "y", "lab", "n")
+		if err := e.run(t, in, true); err == nil {
+			t.Fatal("expected an error when overwrite is declined")
+		}
+		for _, w := range []string{want, `user "lab" is also used by contexts: admin, ro`} {
+			if !strings.Contains(e.screen(), w) {
+				t.Errorf("screen lacks %q:\n%s", w, e.screen())
+			}
+		}
+		e.assertUnchanged(t, sharedConfig)
+	})
+
+	t.Run("--overwrite warns on stderr", func(t *testing.T) {
+		e := newInitEnv(t)
+		e.writeExisting(t, sharedConfig)
+		err := e.run(t, "", false, "--server", "https://lab2.example.com:8006", "--token", initTestToken,
+			"--name", "lab", "--overwrite")
+		if err != nil {
+			t.Fatalf("init: %v", err)
+		}
+		if !strings.Contains(e.screen(), want) {
+			t.Errorf("stderr lacks %q:\n%s", want, e.screen())
 		}
 	})
 }
@@ -250,12 +355,10 @@ func TestConfigInitConnectionFailure(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected an error")
 		}
-		if !strings.Contains(e.stdout.String(), "401 authentication failure") {
-			t.Errorf("reason not shown:\n%s", e.stdout.String())
+		if !strings.Contains(e.screen(), "401 authentication failure") {
+			t.Errorf("reason not shown:\n%s", e.screen())
 		}
-		if _, statErr := os.Stat(e.configPath); !os.IsNotExist(statErr) {
-			t.Errorf("config file was written")
-		}
+		e.assertNotWritten(t)
 	})
 
 	t.Run("saving anyway writes the file", func(t *testing.T) {
@@ -267,6 +370,29 @@ func TestConfigInitConnectionFailure(t *testing.T) {
 		}
 		if e.load(t).GetContext("pve1.example.com") == nil {
 			t.Error("context not saved")
+		}
+	})
+
+	certErr := &tls.CertificateVerificationError{Err: x509.UnknownAuthorityError{}}
+
+	t.Run("a certificate error suggests skipping verification (non-interactive)", func(t *testing.T) {
+		e := newInitEnv(t)
+		e.clientErr = certErr
+		err := e.run(t, "", false, "--server", "https://pve1.example.com:8006", "--token", initTestToken)
+		if err == nil || !strings.Contains(err.Error(), "--insecure-skip-tls-verify") {
+			t.Fatalf("err = %v, want a hint about --insecure-skip-tls-verify", err)
+		}
+	})
+
+	t.Run("a certificate error suggests skipping verification (interactive)", func(t *testing.T) {
+		e := newInitEnv(t)
+		e.clientErr = certErr
+		in := lines("https://pve1.example.com:8006", initTestToken, "y", "", "n")
+		if err := e.run(t, in, true); err == nil {
+			t.Fatal("expected an error")
+		}
+		if !strings.Contains(e.screen(), "--insecure-skip-tls-verify") {
+			t.Errorf("screen lacks the hint:\n%s", e.screen())
 		}
 	})
 }
@@ -283,12 +409,12 @@ func TestConfigInitReasksInvalidInput(t *testing.T) {
 		"",
 	)
 	if err := e.run(t, in, true); err != nil {
-		t.Fatalf("init: %v\nstdout:\n%s", err, e.stdout.String())
+		t.Fatalf("init: %v\nscreen:\n%s", err, e.screen())
 	}
-	out := e.stdout.String()
+	screen := e.screen()
 	for _, want := range []string{"https://", "user@realm!tokenid=secret", "yes or no"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("stdout lacks %q:\n%s", want, out)
+		if !strings.Contains(screen, want) {
+			t.Errorf("screen lacks %q:\n%s", want, screen)
 		}
 	}
 }
@@ -296,12 +422,99 @@ func TestConfigInitReasksInvalidInput(t *testing.T) {
 func TestConfigInitEndOfInput(t *testing.T) {
 	e := newInitEnv(t)
 	err := e.run(t, lines("https://pve1.example.com:8006"), true)
-	if err == nil {
-		t.Fatal("expected an error when input ends early")
+	if err == nil || !strings.Contains(err.Error(), "input ended before all questions were answered") {
+		t.Fatalf("err = %v", err)
 	}
-	if _, statErr := os.Stat(e.configPath); !os.IsNotExist(statErr) {
-		t.Errorf("config file was written")
+	e.assertNotWritten(t)
+}
+
+// Ctrl-D at the hidden token prompt reaches us as a bare io.EOF from
+// term.ReadPassword; it must read like any other early end of input.
+func TestWrapInputEOF(t *testing.T) {
+	err := wrapInputEOF(io.EOF)
+	if !errors.Is(err, io.ErrUnexpectedEOF) || !strings.Contains(err.Error(), "input ended before all questions were answered") {
+		t.Errorf("wrapInputEOF(io.EOF) = %v", err)
 	}
+	other := errors.New("boom")
+	if wrapInputEOF(other) != other {
+		t.Errorf("other errors must pass through")
+	}
+}
+
+func TestConfigInitExistingFileChecks(t *testing.T) {
+	t.Run("a broken file stops before any question", func(t *testing.T) {
+		e := newInitEnv(t)
+		broken := strings.Replace(testConfig, "node: dev\n", "node: missing\n", 1)
+		e.writeExisting(t, broken)
+		err := e.run(t, lines("https://pve1.example.com:8006", initTestToken, "", "lab", "n"), true)
+		if err == nil || !strings.Contains(err.Error(), "missing") {
+			t.Fatalf("err = %v", err)
+		}
+		if strings.Contains(e.screen(), "server URL") {
+			t.Errorf("asked questions about a broken file:\n%s", e.screen())
+		}
+		e.assertUnchanged(t, broken)
+	})
+
+	withComment := "# my clusters\n" + strings.TrimPrefix(testConfig, "\n")
+
+	t.Run("comments: interactive asks and can stop", func(t *testing.T) {
+		e := newInitEnv(t)
+		e.writeExisting(t, withComment)
+		err := e.run(t, lines("n"), true)
+		if err == nil {
+			t.Fatal("expected an error after declining")
+		}
+		if !strings.Contains(e.screen(), "Comments and unknown fields in "+e.configPath+" will not be kept") {
+			t.Errorf("no warning:\n%s", e.screen())
+		}
+		e.assertUnchanged(t, withComment)
+	})
+
+	t.Run("unknown fields: non-interactive warns and saves", func(t *testing.T) {
+		e := newInitEnv(t)
+		e.writeExisting(t, testConfig+"preferences:\n  colors: true\n")
+		err := e.run(t, "", false, "--server", "https://lab.example.com:8006", "--token", initTestToken, "--name", "lab")
+		if err != nil {
+			t.Fatalf("init: %v", err)
+		}
+		if !strings.Contains(e.screen(), "will not be kept") {
+			t.Errorf("no warning:\n%s", e.screen())
+		}
+		if e.load(t).GetContext("lab") == nil {
+			t.Error("not saved")
+		}
+	})
+
+	t.Run("a plain file is not warned about", func(t *testing.T) {
+		e := newInitEnv(t)
+		e.writeExisting(t, testConfig)
+		err := e.run(t, "", false, "--server", "https://lab.example.com:8006", "--token", initTestToken, "--name", "lab")
+		if err != nil {
+			t.Fatalf("init: %v", err)
+		}
+		if strings.Contains(e.screen(), "will not be kept") {
+			t.Errorf("false warning:\n%s", e.screen())
+		}
+	})
+
+	t.Run("an open directory is warned about and left alone", func(t *testing.T) {
+		e := newInitEnv(t)
+		e.writeExisting(t, testConfig)
+		dir := filepath.Dir(e.configPath)
+		if err := os.Chmod(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+		err := e.run(t, "", false, "--server", "https://lab.example.com:8006", "--token", initTestToken, "--name", "lab")
+		if err != nil {
+			t.Fatalf("init: %v", err)
+		}
+		if !strings.Contains(e.screen(), "chmod 700 "+dir) {
+			t.Errorf("no directory warning:\n%s", e.screen())
+		}
+		assertMode(t, dir, 0755)
+		assertMode(t, e.configPath, 0600)
+	})
 }
 
 func TestConfigInitFlags(t *testing.T) {
@@ -311,14 +524,25 @@ func TestConfigInitFlags(t *testing.T) {
 		err := e.run(t, lines("y"), true,
 			"--server", "https://pve1.example.com:8006", "--token", initTestToken, "--name", "home")
 		if err != nil {
-			t.Fatalf("init: %v\nstdout:\n%s", err, e.stdout.String())
+			t.Fatalf("init: %v\nscreen:\n%s", err, e.screen())
 		}
-		out := e.stdout.String()
-		if strings.Contains(out, "server URL") || strings.Contains(out, "API token") || strings.Contains(out, "Context name") {
-			t.Errorf("asked for a value given as a flag:\n%s", out)
+		screen := e.screen()
+		if strings.Contains(screen, "server URL") || strings.Contains(screen, "API token") || strings.Contains(screen, "Context name") {
+			t.Errorf("asked for a value given as a flag:\n%s", screen)
 		}
 		if e.load(t).GetContext("home") == nil {
 			t.Error("context home not saved")
+		}
+	})
+
+	t.Run("--server is trimmed for checking and saving", func(t *testing.T) {
+		e := newInitEnv(t)
+		err := e.run(t, "", false, "--server", "  https://pve1.example.com:8006/ ", "--token", initTestToken)
+		if err != nil {
+			t.Fatalf("init: %v", err)
+		}
+		if n := e.load(t).GetNode("pve1.example.com"); n == nil || n.Node.Server != "https://pve1.example.com:8006" {
+			t.Errorf("node = %+v", n)
 		}
 	})
 
@@ -333,9 +557,7 @@ func TestConfigInitFlags(t *testing.T) {
 				t.Errorf("error %q does not name %s", err, want)
 			}
 		}
-		if _, statErr := os.Stat(e.configPath); !os.IsNotExist(statErr) {
-			t.Errorf("config file was written")
-		}
+		e.assertNotWritten(t)
 	})
 
 	t.Run("non-terminal input with every flag succeeds without prompts", func(t *testing.T) {
@@ -351,8 +573,8 @@ func TestConfigInitFlags(t *testing.T) {
 		if cfg.CurrentContext != "lab" || !cfg.GetNode("lab").Node.InsecureSkipTLSVerify {
 			t.Errorf("current=%q node=%+v", cfg.CurrentContext, cfg.GetNode("lab"))
 		}
-		if strings.Contains(e.stdout.String(), "?") {
-			t.Errorf("prompted on non-terminal input:\n%s", e.stdout.String())
+		if strings.Contains(e.screen(), "?") {
+			t.Errorf("prompted on non-terminal input:\n%s", e.screen())
 		}
 	})
 
@@ -381,9 +603,7 @@ func TestConfigInitFlags(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "--skip-verify-connection") {
 			t.Fatalf("err = %v, want a hint about --skip-verify-connection", err)
 		}
-		if _, statErr := os.Stat(e.configPath); !os.IsNotExist(statErr) {
-			t.Errorf("config file was written")
-		}
+		e.assertNotWritten(t)
 	})
 
 	t.Run("--skip-verify-connection does not call the API", func(t *testing.T) {
@@ -405,16 +625,94 @@ func TestConfigInitFlags(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected an error for a non-http server URL")
 		}
-		err = e.run(t, "", false, "--server", "https://pve1:8006", "--token", "secret-only")
-		if err == nil {
-			t.Fatal("expected an error for a malformed token")
+		for _, bad := range []string{"secret-only", "root@pam!=x", "@pam!id=x", "root@pam!id="} {
+			if err := e.run(t, "", false, "--server", "https://pve1:8006", "--token", bad); err == nil {
+				t.Errorf("token %q: expected an error", bad)
+			}
 		}
+	})
+}
+
+func TestConfigInitTokenWithoutCommandLine(t *testing.T) {
+	t.Run("PVECTL_TOKEN is used and not asked for", func(t *testing.T) {
+		e := newInitEnv(t)
+		t.Setenv("PVECTL_TOKEN", initTestToken)
+		err := e.run(t, lines("y", "home"), true, "--server", "https://pve1.example.com:8006")
+		if err != nil {
+			t.Fatalf("init: %v\nscreen:\n%s", err, e.screen())
+		}
+		if strings.Contains(e.screen(), "API token") {
+			t.Errorf("asked for the token although PVECTL_TOKEN is set:\n%s", e.screen())
+		}
+		if u := e.load(t).GetUser("home"); u == nil || u.User.Token != initTestToken {
+			t.Errorf("user = %+v", u)
+		}
+	})
+
+	t.Run("PVECTL_TOKEN satisfies non-terminal input", func(t *testing.T) {
+		e := newInitEnv(t)
+		t.Setenv("PVECTL_TOKEN", initTestToken)
+		if err := e.run(t, "", false, "--server", "https://pve1.example.com:8006"); err != nil {
+			t.Fatalf("init: %v", err)
+		}
+	})
+
+	t.Run("--token beats PVECTL_TOKEN", func(t *testing.T) {
+		e := newInitEnv(t)
+		t.Setenv("PVECTL_TOKEN", "env@pam!x=from-env")
+		if err := e.run(t, "", false, "--server", "https://pve1.example.com:8006", "--token", initTestToken); err != nil {
+			t.Fatalf("init: %v", err)
+		}
+		if u := e.load(t).GetUser("pve1.example.com"); u == nil || u.User.Token != initTestToken {
+			t.Errorf("user = %+v", u)
+		}
+	})
+
+	t.Run("--token-stdin reads one line and asks nothing", func(t *testing.T) {
+		e := newInitEnv(t)
+		// Even on a terminal, --token-stdin means no questions.
+		err := e.run(t, initTestToken+"\n", true, "--server", "https://pve1.example.com:8006", "--token-stdin")
+		if err != nil {
+			t.Fatalf("init: %v\nscreen:\n%s", err, e.screen())
+		}
+		if strings.Contains(e.screen(), "?") {
+			t.Errorf("asked a question with --token-stdin:\n%s", e.screen())
+		}
+		if u := e.load(t).GetUser("pve1.example.com"); u == nil || u.User.Token != initTestToken {
+			t.Errorf("user = %+v", u)
+		}
+	})
+
+	t.Run("--token-stdin still needs --server", func(t *testing.T) {
+		e := newInitEnv(t)
+		err := e.run(t, initTestToken+"\n", true, "--token-stdin")
+		if err == nil || !strings.Contains(err.Error(), "--server") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+
+	t.Run("--token and --token-stdin together are refused", func(t *testing.T) {
+		e := newInitEnv(t)
+		err := e.run(t, initTestToken+"\n", false, "--server", "https://pve1:8006", "--token", initTestToken, "--token-stdin")
+		if err == nil {
+			t.Fatal("expected an error")
+		}
+	})
+
+	t.Run("--token-stdin with empty input fails", func(t *testing.T) {
+		e := newInitEnv(t)
+		err := e.run(t, "", false, "--server", "https://pve1:8006", "--token-stdin")
+		if err == nil {
+			t.Fatal("expected an error")
+		}
+		e.assertNotWritten(t)
 	})
 }
 
 func TestConfigInitHonorsPVECTLConfig(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "elsewhere", "config")
 	t.Setenv("PVECTL_CONFIG", path)
+	t.Setenv("PVECTL_TOKEN", "")
 	origTerm := initIsTerminal
 	t.Cleanup(func() { initIsTerminal = origTerm })
 	initIsTerminal = func(io.Reader) bool { return false }
