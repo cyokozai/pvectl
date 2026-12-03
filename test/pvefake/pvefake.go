@@ -99,6 +99,9 @@ type ExecScript struct {
 	StatusHTTPError string
 }
 
+// FakeVersion is what GET /version reports.
+const FakeVersion = "8.2.4"
+
 // New starts a fake server. Call Close when done.
 func New() *Server {
 	s := &Server{
@@ -242,6 +245,8 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 
 	path := r.URL.Path
 	switch {
+	case path == "/api2/json/version" && r.Method == http.MethodGet:
+		writeData(w, map[string]any{"version": FakeVersion, "release": "8.2", "repoid": "fake"})
 	case path == "/api2/json/cluster/resources":
 		s.handleResources(w, r)
 	case path == "/api2/json/nodes" && r.Method == http.MethodGet:

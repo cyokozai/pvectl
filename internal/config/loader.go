@@ -55,8 +55,19 @@ func LoadDefault() (*Config, error) {
 }
 
 // Save writes the config to the given path.
+//
+// The file holds credentials, so it is written atomically with mode
+// 0600: a temporary file in the same directory is written, synced and
+// renamed over the old one. A reader never sees half a file, a failed
+// write leaves the old file whole, and the new token is never on disk
+// under a wider mode. When path is a symlink its target is replaced and
+// the link is kept.
 func Save(cfg *Config, path string) error {
-	dir := filepath.Dir(path)
+	target, err := resolveSymlinks(path)
+	if err != nil {
+		return fmt.Errorf("failed to resolve config path: %w", err)
+	}
+	dir := filepath.Dir(target)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return fmt.Errorf("failed to create config directory: %w", err)
 	}
@@ -66,11 +77,67 @@ func Save(cfg *Config, path string) error {
 		return fmt.Errorf("failed to serialize config: %w", err)
 	}
 
-	if err := os.WriteFile(path, data, 0600); err != nil {
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(target)+".tmp-*")
+	if err != nil {
 		return fmt.Errorf("failed to write config file: %w", err)
 	}
+	tmpName := tmp.Name()
+	committed := false
+	defer func() {
+		if !committed {
+			_ = tmp.Close()
+			_ = os.Remove(tmpName)
+		}
+	}()
 
+	// CreateTemp already uses 0600; say so explicitly all the same.
+	if err := tmp.Chmod(0600); err != nil {
+		return fmt.Errorf("failed to restrict config file permissions: %w", err)
+	}
+	if _, err := tmp.Write(data); err != nil {
+		return fmt.Errorf("failed to write config file: %w", err)
+	}
+	if err := syncFile(tmp); err != nil {
+		return fmt.Errorf("failed to write config file: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("failed to write config file: %w", err)
+	}
+	if err := os.Rename(tmpName, target); err != nil {
+		return fmt.Errorf("failed to replace config file: %w", err)
+	}
+	committed = true
 	return nil
+}
+
+// syncFile flushes the temporary file before it replaces the config.
+// Tests swap it to fail in the middle of a write.
+var syncFile = func(f *os.File) error { return f.Sync() }
+
+// resolveSymlinks follows path through any symlinks, including one
+// whose target does not exist yet, and returns the file to replace.
+func resolveSymlinks(path string) (string, error) {
+	for range 40 {
+		st, err := os.Lstat(path)
+		if os.IsNotExist(err) {
+			return path, nil
+		}
+		if err != nil {
+			return "", err
+		}
+		if st.Mode()&os.ModeSymlink == 0 {
+			return path, nil
+		}
+		link, err := os.Readlink(path)
+		if err != nil {
+			return "", err
+		}
+		if !filepath.IsAbs(link) {
+			link = filepath.Join(filepath.Dir(path), link)
+		}
+		path = link
+	}
+	return "", fmt.Errorf("%s: too many levels of symbolic links", path)
 }
 
 // SaveDefault saves the config to the default path.

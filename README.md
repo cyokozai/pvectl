@@ -45,6 +45,16 @@ git pull && make update   # reinstall from current source; keeps pvectl.bak
 make uninstall   # remove pvectl and pvectl.bak; ~/.pvectl is kept
 ```
 
+Then create a context interactively; it checks the API token against the
+server before saving `~/.pvectl/config` (mode 0600):
+
+```bash
+pvectl config init      # asks; the token is not echoed
+# in a script, keep the token out of argv and shell history:
+PVECTL_TOKEN="$(cat ~/pve-token)" pvectl config init --server https://pve.example.com:8006
+pass show pve/token | pvectl config init --server https://pve.example.com:8006 --token-stdin
+```
+
 ## Example
 
 ```yaml

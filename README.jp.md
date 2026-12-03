@@ -45,6 +45,16 @@ git pull && make update   # 今のソースで入れ直す。旧版は pvectl.ba
 make uninstall   # pvectl と pvectl.bak を消す。~/.pvectl は残る
 ```
 
+入れたら、対話でコンテキストを作る。保存の前に API トークンをサーバーで確かめ、
+`~/.pvectl/config`（モード 0600）に書く。
+
+```bash
+pvectl config init      # 対話で聞く。トークンは画面に出ない
+# スクリプトでは、トークンをコマンド行とシェルの履歴に残さない:
+PVECTL_TOKEN="$(cat ~/pve-token)" pvectl config init --server https://pve.example.com:8006
+pass show pve/token | pvectl config init --server https://pve.example.com:8006 --token-stdin
+```
+
 ## 動作例
 
 ```yaml

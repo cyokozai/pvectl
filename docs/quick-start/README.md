@@ -75,6 +75,40 @@ pvectl reads `~/.pvectl/config`, overridable with `--config` or
 `PVECTL_CONFIG`. The file is kubeconfig-shaped: `users` hold credentials,
 `nodes` hold endpoints, and a `context` pairs one of each.
 
+The quickest way to write it is `pvectl config init`. It asks for the server
+URL, the API token (not echoed), whether to verify the TLS certificate, and a
+context name (default: the host name), checks the token with one read-only
+call (`GET /version`), and then adds a node, a user and a context — all named
+after the context — to the file, creating it if needed. A name that is already
+taken is replaced only after you confirm.
+
+```bash
+pvectl config init
+# without questions, e.g. from a script — the token from the environment...
+PVECTL_TOKEN="$(cat ~/pve-token)" pvectl config init \
+  --server https://pve.example.com:8006 --name production
+# ...or from stdin (nothing else is asked)
+pass show pve/token | pvectl config init \
+  --server https://pve.example.com:8006 --name production --token-stdin
+# other flags: --insecure-skip-tls-verify --set-current --overwrite --skip-verify-connection
+```
+
+Values given as flags are not asked again. The token comes from `--token`,
+then `--token-stdin`, then `PVECTL_TOKEN`, and is asked for only when none is
+set; `--token` also exists but leaves the token in your shell history. When
+stdin is not a terminal (or with `--token-stdin`), nothing is asked:
+`--server` and a token are required, a failed connection check is an error,
+and an existing name needs `--overwrite`.
+
+Questions, warnings and hints go to stderr. init warns when the server uses
+`http://` (the token travels unencrypted), when the config directory is open to
+other users, when an overwritten node or user is shared with other contexts,
+and when the existing file has comments or keys pvectl does not know — those
+are not kept when the file is saved. The file is replaced atomically with mode
+0600; if it is a symlink, the link's target is replaced and the link is kept.
+
+To write the file by hand instead:
+
 ```yaml
 apiVersion: v1
 kind: Config
@@ -157,7 +191,7 @@ power state and `onboot`.
 | `start TYPE NAME` / `stop TYPE NAME` | power a guest on or off |
 | `exec TYPE NAME -- CMD` | run a command in a guest via the QEMU guest agent |
 | `migrate TYPE NAME --to NODE` | move a guest to another node |
-| `config SUBCOMMAND` | `view` / `get-contexts` / `current-context` / `use-context` |
+| `config SUBCOMMAND` | `init` / `view` / `get-contexts` / `current-context` / `use-context` |
 | `completion SHELL` | `bash` / `zsh` / `fish` / `powershell` |
 | `version` | version, commit, and build date |
 

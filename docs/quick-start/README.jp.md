@@ -75,6 +75,38 @@ pvectl は `~/.pvectl/config` を読む（`--config` または `PVECTL_CONFIG` �
 可能）。ファイルは kubeconfig と同じ形で、`users` が認証情報、`nodes` が接続先を
 持ち、`context` がその 1 組を対にする。
 
+いちばん手早いのは `pvectl config init` で作る方法である。サーバーの URL、API
+トークン（入力は画面に出ない）、TLS 証明書を検証するか、コンテキスト名（既定は
+ホスト名）を順に聞き、読み取りだけの API を 1 回呼んで（`GET /version`）トークンを
+確かめてから、コンテキスト名と同じ名前の node・user・context を設定ファイルに
+追加する。ファイルが無ければ作る。同じ名前が既にあれば、確認してから置き換える。
+
+```bash
+pvectl config init
+# 質問なしで（スクリプトなど）。トークンは環境変数から渡すか……
+PVECTL_TOKEN="$(cat ~/pve-token)" pvectl config init \
+  --server https://pve.example.com:8006 --name production
+# ……標準入力から渡す（このときは何も聞かない）
+pass show pve/token | pvectl config init \
+  --server https://pve.example.com:8006 --name production --token-stdin
+# ほかのフラグ: --insecure-skip-tls-verify --set-current --overwrite --skip-verify-connection
+```
+
+フラグで渡した値は聞き直さない。トークンは `--token`、`--token-stdin`、
+`PVECTL_TOKEN` の順に探し、どれも無いときだけ聞く。`--token` も使えるが、
+トークンがシェルの履歴に残る。標準入力が端末でないとき（または `--token-stdin`
+のとき）は何も聞かず、`--server` とトークンが必須になり、接続の確認に失敗すると
+エラーになり、既存の名前を置き換えるには `--overwrite` が要る。
+
+質問・警告・案内は標準エラー出力に出る。次のときは警告する: サーバーが `http://`
+のとき（トークンが暗号化されずに流れる）、設定ファイルのディレクトリを他の
+ユーザーが読めるとき、置き換える node / user を他のコンテキストも使っているとき、
+既存のファイルにコメントや pvectl の知らないキーがあるとき（保存すると消える）。
+ファイルは権限 0600 で原子的に置き換える。ファイルが symlink なら、リンク先を
+置き換えてリンクは残す。
+
+手で書く場合は次の形にする。
+
 ```yaml
 apiVersion: v1
 kind: Config
@@ -156,7 +188,7 @@ pvectl describe vm web-server
 | `start TYPE NAME` / `stop TYPE NAME` | ゲストの電源を入れる／切る |
 | `exec TYPE NAME -- CMD` | QEMU guest agent 経由でゲスト内でコマンドを実行 |
 | `migrate TYPE NAME --to NODE` | ゲストを別ノードへ移動 |
-| `config SUBCOMMAND` | `view` / `get-contexts` / `current-context` / `use-context` |
+| `config SUBCOMMAND` | `init` / `view` / `get-contexts` / `current-context` / `use-context` |
 | `completion SHELL` | `bash` / `zsh` / `fish` / `powershell` |
 | `version` | バージョン、コミット、ビルド日時 |
 
