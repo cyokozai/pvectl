@@ -75,6 +75,28 @@ pvectl は `~/.pvectl/config` を読む（`--config` または `PVECTL_CONFIG` �
 可能）。ファイルは kubeconfig と同じ形で、`users` が認証情報、`nodes` が接続先を
 持ち、`context` がその 1 組を対にする。
 
+いちばん手早いのは `pvectl config init` で作る方法である。サーバーの URL、API
+トークン（入力は画面に出ない）、TLS 証明書を検証するか、コンテキスト名（既定は
+ホスト名）を順に聞き、読み取りだけの API を 1 回呼んで（`GET /version`）トークンを
+確かめてから、コンテキスト名と同じ名前の node・user・context を設定ファイルに
+追加する。ファイルが無ければ作る。同じ名前が既にあれば、確認してから置き換える。
+
+```bash
+pvectl config init
+# 質問なしで（スクリプトなど、標準入力が端末でないとき）:
+pvectl config init --server https://pve.example.com:8006 \
+  --token 'admin@pam!pvectl=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx' \
+  --name production [--insecure-skip-tls-verify] [--set-current] \
+  [--overwrite] [--skip-verify-connection]
+```
+
+フラグで渡した値は聞き直さない。標準入力が端末でないときは何も聞かず、
+`--server` と `--token` が必須になり、接続の確認に失敗するとエラーになり、
+既存の名前を置き換えるには `--overwrite` が要る。`--token` で渡したトークンは
+シェルの履歴に残るので、共用の機械では対話の入力を使う。
+
+手で書く場合は次の形にする。
+
 ```yaml
 apiVersion: v1
 kind: Config
@@ -156,7 +178,7 @@ pvectl describe vm web-server
 | `start TYPE NAME` / `stop TYPE NAME` | ゲストの電源を入れる／切る |
 | `exec TYPE NAME -- CMD` | QEMU guest agent 経由でゲスト内でコマンドを実行 |
 | `migrate TYPE NAME --to NODE` | ゲストを別ノードへ移動 |
-| `config SUBCOMMAND` | `view` / `get-contexts` / `current-context` / `use-context` |
+| `config SUBCOMMAND` | `init` / `view` / `get-contexts` / `current-context` / `use-context` |
 | `completion SHELL` | `bash` / `zsh` / `fish` / `powershell` |
 | `version` | バージョン、コミット、ビルド日時 |
 

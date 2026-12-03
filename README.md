@@ -45,6 +45,13 @@ git pull && make update   # reinstall from current source; keeps pvectl.bak
 make uninstall   # remove pvectl and pvectl.bak; ~/.pvectl is kept
 ```
 
+Then create a context interactively; it checks the API token against the
+server before saving `~/.pvectl/config` (mode 0600):
+
+```bash
+pvectl config init
+```
+
 ## Example
 
 ```yaml

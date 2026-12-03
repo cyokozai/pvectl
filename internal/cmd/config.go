@@ -17,6 +17,7 @@ func newConfigCmd(f *cliopt.Factory) *cobra.Command {
 		Short: "Manage pvectl configuration and contexts",
 	}
 	cmd.AddCommand(
+		newConfigInitCmd(f),
 		newConfigGetContextsCmd(f),
 		newConfigCurrentContextCmd(f),
 		newConfigUseContextCmd(f),

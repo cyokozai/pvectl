@@ -67,3 +67,22 @@ func writeTempConfig(t *testing.T, content string) string {
 	}
 	return path
 }
+
+// Save narrows an existing file to 0600: the file holds API tokens, and
+// os.WriteFile alone keeps whatever mode the file already had.
+func TestSaveTightensExistingMode(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config")
+	if err := os.WriteFile(path, []byte("apiVersion: v1\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := Save(NewConfig(), path); err != nil {
+		t.Fatalf("Save() error = %v", err)
+	}
+	st, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := st.Mode().Perm(); got != 0600 {
+		t.Errorf("mode = %o, want 600", got)
+	}
+}

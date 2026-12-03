@@ -45,6 +45,13 @@ git pull && make update   # 今のソースで入れ直す。旧版は pvectl.ba
 make uninstall   # pvectl と pvectl.bak を消す。~/.pvectl は残る
 ```
 
+入れたら、対話でコンテキストを作る。保存の前に API トークンをサーバーで確かめ、
+`~/.pvectl/config`（モード 0600）に書く。
+
+```bash
+pvectl config init
+```
+
 ## 動作例
 
 ```yaml

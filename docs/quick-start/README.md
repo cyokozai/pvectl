@@ -75,6 +75,30 @@ pvectl reads `~/.pvectl/config`, overridable with `--config` or
 `PVECTL_CONFIG`. The file is kubeconfig-shaped: `users` hold credentials,
 `nodes` hold endpoints, and a `context` pairs one of each.
 
+The quickest way to write it is `pvectl config init`. It asks for the server
+URL, the API token (not echoed), whether to verify the TLS certificate, and a
+context name (default: the host name), checks the token with one read-only
+call (`GET /version`), and then adds a node, a user and a context — all named
+after the context — to the file, creating it if needed. A name that is already
+taken is replaced only after you confirm.
+
+```bash
+pvectl config init
+# without questions, e.g. from a script (stdin is not a terminal):
+pvectl config init --server https://pve.example.com:8006 \
+  --token 'admin@pam!pvectl=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx' \
+  --name production [--insecure-skip-tls-verify] [--set-current] \
+  [--overwrite] [--skip-verify-connection]
+```
+
+Values given as flags are not asked again. When stdin is not a terminal,
+nothing is asked: `--server` and `--token` are required, a failed connection
+check is an error, and an existing name needs `--overwrite`. A token passed
+with `--token` stays in your shell history, so prefer the prompt on a shared
+machine.
+
+To write the file by hand instead:
+
 ```yaml
 apiVersion: v1
 kind: Config
@@ -157,7 +181,7 @@ power state and `onboot`.
 | `start TYPE NAME` / `stop TYPE NAME` | power a guest on or off |
 | `exec TYPE NAME -- CMD` | run a command in a guest via the QEMU guest agent |
 | `migrate TYPE NAME --to NODE` | move a guest to another node |
-| `config SUBCOMMAND` | `view` / `get-contexts` / `current-context` / `use-context` |
+| `config SUBCOMMAND` | `init` / `view` / `get-contexts` / `current-context` / `use-context` |
 | `completion SHELL` | `bash` / `zsh` / `fish` / `powershell` |
 | `version` | version, commit, and build date |
 

@@ -69,6 +69,11 @@ func Save(cfg *Config, path string) error {
 	if err := os.WriteFile(path, data, 0600); err != nil {
 		return fmt.Errorf("failed to write config file: %w", err)
 	}
+	// WriteFile applies 0600 only when it creates the file; a file that
+	// already existed keeps its mode. The file holds credentials.
+	if err := os.Chmod(path, 0600); err != nil {
+		return fmt.Errorf("failed to restrict config file permissions: %w", err)
+	}
 
 	return nil
 }
