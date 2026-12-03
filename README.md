@@ -35,6 +35,16 @@ go install github.com/cyokozai/pvectl/cmd/pvectl@latest
 
 Neither? Cross-build or run it in a container — see [quick-start](docs/quick-start/README.md).
 
+From a clone, `make install` builds for your OS/arch (in the dev container,
+`make dev-up` first; or `HOST=1` for a host Go toolchain) and installs to
+`~/.local/bin` (change with `PREFIX=`):
+
+```bash
+make install     # build for this host and install to $PREFIX/bin
+git pull && make update   # reinstall from current source; keeps pvectl.bak
+make uninstall   # remove pvectl and pvectl.bak; ~/.pvectl is kept
+```
+
 ## Example
 
 ```yaml
