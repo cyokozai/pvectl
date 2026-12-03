@@ -490,7 +490,9 @@ func warnUnkept(p *initPrompter, interactive bool, path string) error {
 // shares on purpose.
 func warnOpenDir(out io.Writer, dir string) {
 	st, err := os.Stat(dir)
-	if err != nil || st.Mode().Perm()&0o077 == 0 {
+	// Only a directory the user owns and can tighten is warned about; a
+	// shared one (sticky, e.g. /tmp) or another user's must not be chmod'ed.
+	if err != nil || st.Mode().Perm()&0o077 == 0 || !canTightenDir(st) {
 		return
 	}
 	fmt.Fprintf(out, "Warning: %s is accessible by other users (mode %o); consider: chmod 700 %s\n",
@@ -541,9 +543,12 @@ func isCertError(err error) bool {
 }
 
 func checkServerURL(s string) error {
+	if strings.TrimSpace(s) == "" {
+		return errors.New("a server URL is required (e.g. https://pve.example.com:8006)")
+	}
 	u, err := url.Parse(strings.TrimSpace(s))
 	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
-		return fmt.Errorf("%q is not a server URL; it must start with https:// (e.g. https://pve.example.com:8006)", s)
+		return fmt.Errorf("%q is not a server URL; it must start with https:// or http:// (e.g. https://pve.example.com:8006)", s)
 	}
 	return nil
 }
