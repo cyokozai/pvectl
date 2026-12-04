@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Guest is one qemu VM or lxc container held by the fake cluster.
@@ -29,7 +30,61 @@ type Guest struct {
 	// Pool is the resource pool the guest was created into.
 	Pool   string
 	Config map[string]any
+
+	// Usage is what /cluster/resources reports beyond the sizing it
+	// derives from Config.
+	Usage Usage
+	// Interfaces is the guest's network as seen from inside: what the
+	// QEMU guest agent answers to network-get-interfaces for a VM, and
+	// what /lxc/{vmid}/interfaces answers for a container.
+	Interfaces []Interface
+	// Agent programs how a VM's guest agent answers. The zero value
+	// answers whenever the config enables the agent and the VM runs.
+	Agent AgentState
+	// AgentDelay holds every agent answer (and the lxc interfaces
+	// answer) back this long, or until the client gives up.
+	AgentDelay time.Duration
 }
+
+// Usage is the observed load /cluster/resources reports for a guest.
+type Usage struct {
+	CPU     float64 // fraction of maxcpu
+	Mem     uint64  // bytes
+	Disk    uint64  // bytes
+	MaxDisk uint64  // bytes
+	NetIn   uint64  // bytes since start
+	NetOut  uint64  // bytes since start
+	HAState string  // hastate: started, stopped, ... ("" = not HA-managed)
+	Lock    string  // lock: backup, migrate, ...
+}
+
+// Interface is one network interface inside a guest.
+type Interface struct {
+	Name string
+	MAC  string
+	// IPs are CIDRs, e.g. "192.0.2.10/24" or "2001:db8::10/64".
+	IPs []string
+}
+
+// AgentState is how a VM's guest agent answers, beyond the two
+// failures Proxmox VE decides from the config and the power state
+// ("No QEMU guest agent configured", "VM n is not running").
+type AgentState int
+
+// Agent states.
+const (
+	// AgentAnswers is the zero value: the agent answers.
+	AgentAnswers AgentState = iota
+	// AgentNotRunning answers the way Proxmox VE does once its 3 second
+	// guest-ping went unanswered: "QEMU guest agent is not running".
+	AgentNotRunning
+	// AgentForbidden answers HTTP 403 with no message, as Proxmox VE
+	// does for a token without VM.GuestAgent.Audit.
+	AgentForbidden
+	// AgentPlainError answers a plain-text HTTP 500, which the SDK
+	// counts as retryable.
+	AgentPlainError
+)
 
 // Server is a fake Proxmox VE API server.
 type Server struct {
@@ -69,6 +124,10 @@ type Server struct {
 	downloads []map[string]any
 
 	requests []string // "METHOD /path", in arrival order
+
+	// quit is closed by Close so delayed answers stop waiting.
+	quit     chan struct{}
+	quitOnce sync.Once
 }
 
 // Volume is one row of /nodes/{node}/storage/{storage}/content.
@@ -112,9 +171,18 @@ func New() *Server {
 		execRuns:    map[int]int{},
 		execPID:     1000,
 		volumes:     map[string][]Volume{},
+		quit:        make(chan struct{}),
 	}
 	s.Server = httptest.NewServer(http.HandlerFunc(s.handle))
 	return s
+}
+
+// Close releases any delayed answer still waiting, then shuts the
+// server down. httptest waits for running handlers, so without the
+// release a long AgentDelay would hold every test's cleanup.
+func (s *Server) Close() {
+	s.quitOnce.Do(func() { close(s.quit) })
+	s.Server.Close()
 }
 
 // URL returns the base URL including the /api2/json prefix.
@@ -205,6 +273,8 @@ var (
 	rxMigr   = regexp.MustCompile(`^/api2/json/nodes/([^/]+)/(qemu|lxc)/(\d+)/migrate$`)
 	rxExec   = regexp.MustCompile(`^/api2/json/nodes/([^/]+)/qemu/(\d+)/agent/exec$`)
 	rxExecSt = regexp.MustCompile(`^/api2/json/nodes/([^/]+)/qemu/(\d+)/agent/exec-status$`)
+	rxAgtNet = regexp.MustCompile(`^/api2/json/nodes/([^/]+)/qemu/(\d+)/agent/network-get-interfaces$`)
+	rxLxcIfs = regexp.MustCompile(`^/api2/json/nodes/([^/]+)/lxc/(\d+)/interfaces$`)
 	// rxDiskKey matches the config keys that carry a disk volume: qemu
 	// buses, and the lxc root filesystem and mount points.
 	rxDiskKey = regexp.MustCompile(`^((scsi|virtio|sata|ide)\d+|rootfs|mp\d+)$`)
@@ -268,6 +338,10 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		s.handleAgentExec(w, r)
 	case rxExecSt.MatchString(path) && r.Method == http.MethodGet:
 		s.handleAgentExecStatus(w, r)
+	case rxAgtNet.MatchString(path) && r.Method == http.MethodGet:
+		s.handleAgentNetwork(w, r)
+	case rxLxcIfs.MatchString(path) && r.Method == http.MethodGet:
+		s.handleLxcInterfaces(w, r)
 	case rxClone.MatchString(path) && r.Method == http.MethodPost:
 		s.handleClone(w, r)
 	case rxStatus.MatchString(path) && r.Method == http.MethodPost:
@@ -333,9 +407,9 @@ func (s *Server) handleResources(w http.ResponseWriter, _ *http.Request) {
 			"type":   g.Type,
 			"status": g.Status,
 			// Proxmox VE reports sizing from the config: maxcpu is the
-			// core count, maxmem is in bytes, and uptime counts only
-			// while the guest runs.
-			"maxcpu": float64(configInt(g.Config, "cores")),
+			// vCPU count (sockets x cores, or vcpus when set), maxmem is
+			// in bytes, and uptime counts only while the guest runs.
+			"maxcpu": float64(maxCPU(g.Config)),
 			"maxmem": float64(configInt(g.Config, "memory")) * (1 << 20),
 			"uptime": float64(0),
 		}
@@ -344,6 +418,19 @@ func (s *Server) handleResources(w http.ResponseWriter, _ *http.Request) {
 		}
 		if g.Pool != "" {
 			row["pool"] = g.Pool
+		}
+		row["cpu"] = g.Usage.CPU
+		row["mem"] = float64(g.Usage.Mem)
+		row["disk"] = float64(g.Usage.Disk)
+		row["maxdisk"] = float64(g.Usage.MaxDisk)
+		row["netin"] = float64(g.Usage.NetIn)
+		row["netout"] = float64(g.Usage.NetOut)
+		row["template"] = float64(configInt(g.Config, "template"))
+		if g.Usage.HAState != "" {
+			row["hastate"] = g.Usage.HAState
+		}
+		if g.Usage.Lock != "" {
+			row["lock"] = g.Usage.Lock
 		}
 		if tags, ok := g.Config["tags"]; ok && fmt.Sprintf("%v", tags) != "" {
 			row["tags"] = fmt.Sprintf("%v", tags)
@@ -1046,4 +1133,173 @@ func (s *Server) materializeNICs(params, config map[string]any) {
 func configInt(config map[string]any, key string) int {
 	n, _ := strconv.Atoi(fmt.Sprintf("%v", config[key]))
 	return n
+}
+
+// maxCPU is the vCPU count Proxmox VE reports as maxcpu: vcpus when it
+// is set, else sockets (default 1) times cores (default 1).
+func maxCPU(config map[string]any) int {
+	if v := configInt(config, "vcpus"); v > 0 {
+		return v
+	}
+	sockets, cores := configInt(config, "sockets"), configInt(config, "cores")
+	if sockets <= 0 {
+		sockets = 1
+	}
+	if cores <= 0 {
+		cores = 1
+	}
+	return sockets * cores
+}
+
+// guestCopy returns a copy of the guest with the given vmid.
+func (s *Server) guestCopy(vmid int) (Guest, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	g, ok := s.guests[vmid]
+	if !ok {
+		return Guest{}, false
+	}
+	return *g, true
+}
+
+// handleAgentNetwork answers GET .../qemu/{vmid}/agent/network-get-interfaces
+// the way qemu-server does: the config decides "not configured", the
+// power state "not running", and only then is the agent asked.
+func (s *Server) handleAgentNetwork(w http.ResponseWriter, r *http.Request) {
+	m := rxAgtNet.FindStringSubmatch(r.URL.Path)
+	vmid, _ := strconv.Atoi(m[2])
+	guest, ok := s.guestCopy(vmid)
+
+	switch {
+	case !ok:
+		writeAPIError(w, fmt.Sprintf("Configuration file 'nodes/%s/qemu-server/%d.conf' does not exist", m[1], vmid))
+		return
+	case !agentEnabled(guest.Config):
+		writeAPIError(w, "No QEMU guest agent configured\n")
+		return
+	case guest.Status != "running":
+		writeAPIError(w, fmt.Sprintf("VM %d is not running\n", vmid))
+		return
+	}
+	if !s.wait(r, guest.AgentDelay) {
+		return
+	}
+	switch guest.Agent {
+	case AgentNotRunning:
+		writeAPIError(w, "QEMU guest agent is not running\n")
+	case AgentForbidden:
+		writeForbidden(w)
+	case AgentPlainError:
+		http.Error(w, "agent command failed", http.StatusInternalServerError)
+	default:
+		result := make([]any, 0, len(guest.Interfaces))
+		for _, ifc := range guest.Interfaces {
+			addrs := make([]any, 0, len(ifc.IPs))
+			for _, cidr := range ifc.IPs {
+				ip, prefix := splitCIDR(cidr)
+				addrs = append(addrs, map[string]any{
+					"ip-address":      ip,
+					"ip-address-type": ipFamily(ip),
+					"prefix":          float64(prefix),
+				})
+			}
+			result = append(result, map[string]any{
+				"name":             ifc.Name,
+				"hardware-address": ifc.MAC,
+				"ip-addresses":     addrs,
+			})
+		}
+		writeData(w, map[string]any{"result": result})
+	}
+}
+
+// handleLxcInterfaces answers GET .../lxc/{vmid}/interfaces, which reads
+// the container's network namespace on the node: no agent involved.
+func (s *Server) handleLxcInterfaces(w http.ResponseWriter, r *http.Request) {
+	m := rxLxcIfs.FindStringSubmatch(r.URL.Path)
+	vmid, _ := strconv.Atoi(m[2])
+	guest, ok := s.guestCopy(vmid)
+
+	switch {
+	case !ok:
+		writeAPIError(w, fmt.Sprintf("Configuration file 'nodes/%s/lxc/%d.conf' does not exist", m[1], vmid))
+		return
+	case guest.Status != "running":
+		writeAPIError(w, fmt.Sprintf("CT %d not running\n", vmid))
+		return
+	}
+	if !s.wait(r, guest.AgentDelay) {
+		return
+	}
+	if guest.Agent == AgentForbidden {
+		writeForbidden(w)
+		return
+	}
+	list := make([]any, 0, len(guest.Interfaces))
+	for _, ifc := range guest.Interfaces {
+		row := map[string]any{"name": ifc.Name, "hwaddr": ifc.MAC}
+		for _, cidr := range ifc.IPs {
+			ip, _ := splitCIDR(cidr)
+			key := "inet"
+			if ipFamily(ip) == "ipv6" {
+				key = "inet6"
+			}
+			if _, taken := row[key]; !taken {
+				row[key] = cidr
+			}
+		}
+		list = append(list, row)
+	}
+	writeData(w, list)
+}
+
+// wait holds an answer back for d. It reports false when the client or
+// the server gave up first, in which case nothing should be written.
+func (s *Server) wait(r *http.Request, d time.Duration) bool {
+	if d <= 0 {
+		return true
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return true
+	case <-r.Context().Done():
+		return false
+	case <-s.quit:
+		return false
+	}
+}
+
+// writeForbidden answers as Proxmox VE does on a failed permission
+// check: HTTP 403 and no message in the body.
+func writeForbidden(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusForbidden)
+	_ = json.NewEncoder(w).Encode(map[string]any{"data": nil})
+}
+
+// agentEnabled reads the qemu "agent" config value: "1", or a property
+// string whose first item or enabled= is 1.
+func agentEnabled(config map[string]any) bool {
+	value := fmt.Sprintf("%v", config["agent"])
+	for i, part := range strings.Split(value, ",") {
+		if (i == 0 && part == "1") || part == "enabled=1" {
+			return true
+		}
+	}
+	return false
+}
+
+func splitCIDR(cidr string) (string, int) {
+	ip, prefix, _ := strings.Cut(cidr, "/")
+	n, _ := strconv.Atoi(prefix)
+	return ip, n
+}
+
+func ipFamily(ip string) string {
+	if strings.Contains(ip, ":") {
+		return "ipv6"
+	}
+	return "ipv4"
 }

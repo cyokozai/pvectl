@@ -1,0 +1,147 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/cyokozai/pvectl/internal/config"
+	"github.com/cyokozai/pvectl/test/pvefake"
+)
+
+const agentRequest = "GET /api2/json/nodes/pve1/qemu/120/agent/network-get-interfaces"
+
+// newAgentClient connects with a short agent deadline, so the tests
+// that make the agent stall finish quickly.
+func newAgentClient(t *testing.T, s *pvefake.Server, agentTimeout time.Duration) Client {
+	t.Helper()
+	c, err := New(context.Background(),
+		config.Node{Server: s.URL()},
+		config.User{Token: testToken},
+		Options{TaskTimeout: 10 * time.Second, AgentTimeout: agentTimeout},
+	)
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	return c
+}
+
+func agentVM(mod func(g *pvefake.Guest)) pvefake.Guest {
+	g := pvefake.Guest{
+		VMID: 120, Name: "agent-vm", Node: "pve1", Status: "running",
+		Config: map[string]any{"name": "agent-vm", "agent": "1"},
+		Interfaces: []pvefake.Interface{
+			{Name: "lo", MAC: "00:00:00:00:00:00", IPs: []string{"127.0.0.1/8", "::1/128"}},
+			{Name: "eth0", MAC: "bc:24:11:00:00:01", IPs: []string{"2001:db8::10/64", "192.0.2.10/24"}},
+		},
+	}
+	if mod != nil {
+		mod(&g)
+	}
+	return g
+}
+
+var vm120 = &GuestRef{VMID: 120, Node: "pve1", Type: "qemu"}
+
+func TestGuestInterfacesFromAgent(t *testing.T) {
+	s := newTestServer(t)
+	s.AddGuest(agentVM(nil))
+	c := newTestClient(t, s)
+
+	ifs, err := c.GuestInterfaces(context.Background(), vm120)
+	if err != nil {
+		t.Fatalf("GuestInterfaces() error = %v", err)
+	}
+	if len(ifs) != 2 || ifs[1].Name != "eth0" || ifs[1].MAC != "bc:24:11:00:00:01" {
+		t.Fatalf("interfaces = %+v", ifs)
+	}
+	want := []IPAddress{{Address: "2001:db8::10", Family: "ipv6", Prefix: 64}, {Address: "192.0.2.10", Family: "ipv4", Prefix: 24}}
+	if got := ifs[1].Addresses; len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("eth0 addresses = %+v, want %+v", got, want)
+	}
+}
+
+func TestGuestInterfacesFromLxc(t *testing.T) {
+	s := newTestServer(t)
+	s.AddGuest(pvefake.Guest{
+		VMID: 130, Name: "ct", Node: "pve1", Type: "lxc", Status: "running",
+		Interfaces: []pvefake.Interface{{Name: "eth0", MAC: "bc:24:11:00:00:02", IPs: []string{"192.0.2.20/24", "2001:db8::20/64"}}},
+	})
+	c := newTestClient(t, s)
+
+	ifs, err := c.GuestInterfaces(context.Background(), &GuestRef{VMID: 130, Node: "pve1", Type: "lxc"})
+	if err != nil {
+		t.Fatalf("GuestInterfaces() error = %v", err)
+	}
+	if len(ifs) != 1 || ifs[0].MAC != "bc:24:11:00:00:02" || len(ifs[0].Addresses) != 2 ||
+		ifs[0].Addresses[0].Address != "192.0.2.20" || ifs[0].Addresses[1].Family != "ipv6" {
+		t.Fatalf("interfaces = %+v", ifs)
+	}
+	if !s.SawRequest("GET", "/api2/json/nodes/pve1/lxc/130/interfaces") {
+		t.Fatalf("lxc interfaces endpoint not reached: %v", s.Requests())
+	}
+}
+
+// Each way Proxmox VE refuses maps to a sentinel the table can name.
+func TestGuestInterfacesFailures(t *testing.T) {
+	cases := []struct {
+		name string
+		mod  func(g *pvefake.Guest)
+		want error
+	}{
+		{"not configured", func(g *pvefake.Guest) { delete(g.Config, "agent") }, ErrGuestAgentNotConfigured},
+		{"vm stopped", func(g *pvefake.Guest) { g.Status = "stopped" }, ErrGuestNotRunning},
+		{"agent not running", func(g *pvefake.Guest) { g.Agent = pvefake.AgentNotRunning }, ErrGuestAgentUnavailable},
+		{"forbidden", func(g *pvefake.Guest) { g.Agent = pvefake.AgentForbidden }, ErrForbidden},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newTestServer(t)
+			s.AddGuest(agentVM(tc.mod))
+			_, err := newTestClient(t, s).GuestInterfaces(context.Background(), vm120)
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("error = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
+// A stalled agent costs one request and the agent deadline, not the
+// SDK's three tries with sleeps in between (#98).
+func TestGuestInterfacesGivesUpAtTheAgentDeadline(t *testing.T) {
+	s := newTestServer(t)
+	s.AddGuest(agentVM(func(g *pvefake.Guest) { g.AgentDelay = time.Minute }))
+	c := newAgentClient(t, s, 300*time.Millisecond)
+
+	start := time.Now()
+	_, err := c.GuestInterfaces(context.Background(), vm120)
+	elapsed := time.Since(start)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("error = %v, want context.DeadlineExceeded", err)
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("took %s, want about the 300ms agent deadline", elapsed)
+	}
+	if got := countRequests(s, agentRequest); got != 1 {
+		t.Fatalf("agent asked %d times, want 1", got)
+	}
+}
+
+// A failure the SDK would retry is not retried for the agent.
+func TestGuestInterfacesDoesNotRetry(t *testing.T) {
+	s := newTestServer(t)
+	s.AddGuest(agentVM(func(g *pvefake.Guest) { g.Agent = pvefake.AgentPlainError }))
+	c := newAgentClient(t, s, 5*time.Second)
+
+	start := time.Now()
+	if _, err := c.GuestInterfaces(context.Background(), vm120); err == nil {
+		t.Fatal("GuestInterfaces() error = nil")
+	}
+	if got := countRequests(s, agentRequest); got != 1 {
+		t.Fatalf("agent asked %d times, want 1", got)
+	}
+	if elapsed := time.Since(start); elapsed > 3*time.Second {
+		t.Fatalf("took %s; a retry with sleeps happened", elapsed)
+	}
+}

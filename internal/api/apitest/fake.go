@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"strconv"
+	"sync"
 
 	"github.com/cyokozai/pvectl/internal/api"
 )
@@ -100,8 +101,18 @@ type Fake struct {
 	Downloads  []DownloadCall
 	Volumes    map[string][]api.StorageVolume
 
+	// Interfaces is what GuestInterfaces reports per vmid, and
+	// InterfacesErr the failure it reports instead.
+	Interfaces    map[int][]api.GuestInterface
+	InterfacesErr map[int]error
+
 	nextPID   int
 	execPolls map[int]int
+
+	// mu guards interfaceCalls: GuestInterfaces is called from several
+	// goroutines at once.
+	mu             sync.Mutex
+	interfaceCalls []int
 }
 
 var _ api.Client = (*Fake)(nil)
@@ -531,4 +542,26 @@ func (f *Fake) isLxc(vmid int) bool {
 		}
 	}
 	return false
+}
+
+// GuestInterfaces implements api.Client. Safe for concurrent use.
+func (f *Fake) GuestInterfaces(ctx context.Context, ref *api.GuestRef) ([]api.GuestInterface, error) {
+	f.mu.Lock()
+	f.interfaceCalls = append(f.interfaceCalls, ref.VMID)
+	f.mu.Unlock()
+	if err := f.fail("GuestInterfaces"); err != nil {
+		return nil, err
+	}
+	if err := f.InterfacesErr[ref.VMID]; err != nil {
+		return nil, err
+	}
+	return f.Interfaces[ref.VMID], nil
+}
+
+// InterfaceCalls returns the vmids GuestInterfaces was asked about, in
+// call order.
+func (f *Fake) InterfaceCalls() []int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]int(nil), f.interfaceCalls...)
 }

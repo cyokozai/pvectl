@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/Telmate/proxmox-api-go/proxmox"
 
@@ -23,6 +24,8 @@ type telmateClient struct {
 	// guests holds the cluster list for the life of this client, which
 	// is one command (#95). Every write drops it.
 	guests *guestCache
+	// agentTimeout bounds one GuestInterfaces call (#98).
+	agentTimeout time.Duration
 }
 
 func newTelmateClient(ctx context.Context, node config.Node, user config.User, opts Options) (*telmateClient, error) {
@@ -71,7 +74,11 @@ func newTelmateClient(ctx context.Context, node config.Node, user config.User, o
 		return nil, fmt.Errorf("no authentication method configured (set token or username/password)")
 	}
 
-	return &telmateClient{c: client, log: log, guests: &guestCache{}}, nil
+	agentTimeout := opts.AgentTimeout
+	if agentTimeout <= 0 {
+		agentTimeout = DefaultAgentTimeout
+	}
+	return &telmateClient{c: client, log: log, guests: &guestCache{}, agentTimeout: agentTimeout}, nil
 }
 
 // task brackets a task-bearing call; see logTask.
