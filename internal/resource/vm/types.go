@@ -149,6 +149,11 @@ type VM struct {
 	Metadata         runtime.ObjectMeta `yaml:"metadata" json:"metadata"`
 	Spec             Spec               `yaml:"spec" json:"spec"`
 	Status           *Status            `yaml:"status,omitempty" json:"status,omitempty"`
+
+	// configErr is why a detailed read could not read the config.
+	configErr error
+	// network is set by a detailed read.
+	network *guestNetwork
 }
 
 // GetKind implements printer.Object.

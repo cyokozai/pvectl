@@ -78,7 +78,7 @@ func TestHandlerIdentity(t *testing.T) {
 
 func TestHandlerList(t *testing.T) {
 	h := NewHandler()
-	objs, err := h.List(context.Background(), seededFake())
+	objs, err := h.List(context.Background(), seededFake(), resource.ReadOptions{})
 	if err != nil {
 		t.Fatalf("List() error = %v", err)
 	}
@@ -97,7 +97,7 @@ func TestHandlerList(t *testing.T) {
 
 func TestHandlerColumns(t *testing.T) {
 	h := NewHandler()
-	objs, _ := h.List(context.Background(), seededFake())
+	objs, _ := h.List(context.Background(), seededFake(), resource.ReadOptions{})
 
 	var sb strings.Builder
 	if err := printer.Print(&sb, printer.FormatWide, objs, h.Columns(true)); err != nil {
@@ -115,7 +115,7 @@ func TestHandlerGet(t *testing.T) {
 	h := NewHandler()
 
 	t.Run("full round-trippable object", func(t *testing.T) {
-		obj, err := h.Get(context.Background(), seededFake(), "web-server")
+		obj, err := h.Get(context.Background(), seededFake(), "web-server", resource.ReadOptions{})
 		if err != nil {
 			t.Fatalf("Get() error = %v", err)
 		}
@@ -149,7 +149,7 @@ func TestHandlerGet(t *testing.T) {
 	t.Run("onboot=0 exports startOnBoot false and no run strategy", func(t *testing.T) {
 		f := seededFake()
 		f.Configs[100]["onboot"] = "0"
-		obj, err := h.Get(context.Background(), f, "web-server")
+		obj, err := h.Get(context.Background(), f, "web-server", resource.ReadOptions{})
 		if err != nil {
 			t.Fatalf("Get() error = %v", err)
 		}
@@ -165,13 +165,13 @@ func TestHandlerGet(t *testing.T) {
 	})
 
 	t.Run("not found", func(t *testing.T) {
-		if _, err := h.Get(context.Background(), seededFake(), "ghost"); !errors.Is(err, api.ErrNotFound) {
+		if _, err := h.Get(context.Background(), seededFake(), "ghost", resource.ReadOptions{}); !errors.Is(err, api.ErrNotFound) {
 			t.Fatalf("Get(ghost) error = %v, want ErrNotFound", err)
 		}
 	})
 
 	t.Run("lxc guest is not a VirtualMachine", func(t *testing.T) {
-		_, err := h.Get(context.Background(), seededFake(), "ct-1")
+		_, err := h.Get(context.Background(), seededFake(), "ct-1", resource.ReadOptions{})
 		if err == nil || !strings.Contains(err.Error(), "lxc") {
 			t.Fatalf("Get(ct-1) error = %v, want kind mismatch mentioning lxc", err)
 		}

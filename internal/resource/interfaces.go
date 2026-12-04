@@ -15,6 +15,19 @@ import (
 	"github.com/cyokozai/pvectl/internal/runtime"
 )
 
+// ReadOptions tune Get and List.
+type ReadOptions struct {
+	// Detail asks for what the cluster list does not carry: each
+	// guest's config and its network as seen from inside (guest agent,
+	// or /interfaces for a container). It costs up to two calls per
+	// guest, made in parallel, so the commands set it only for the
+	// outputs that show the result: -o wide, yaml and json (ADR-009 §4).
+	Detail bool
+	// Concurrency bounds the parallel per-guest reads. Zero means
+	// DefaultConcurrency.
+	Concurrency int
+}
+
 // DryRunMode selects how much of an apply actually happens.
 type DryRunMode string
 
@@ -68,8 +81,8 @@ type Handler interface {
 	// Columns describes the table output for this kind.
 	Columns(wide bool) []printer.Column
 
-	Get(ctx context.Context, c api.Client, name string) (printer.Object, error)
-	List(ctx context.Context, c api.Client) ([]printer.Object, error)
+	Get(ctx context.Context, c api.Client, name string, opts ReadOptions) (printer.Object, error)
+	List(ctx context.Context, c api.Client, opts ReadOptions) ([]printer.Object, error)
 	Describe(ctx context.Context, c api.Client, name string, w io.Writer) error
 }
 

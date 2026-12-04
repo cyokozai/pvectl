@@ -23,10 +23,10 @@ func (readOnlyHandler) GVK() runtime.GVK {
 }
 func (readOnlyHandler) Aliases() []string             { return []string{"node", "nodes"} }
 func (readOnlyHandler) Columns(bool) []printer.Column { return nil }
-func (readOnlyHandler) Get(context.Context, api.Client, string) (printer.Object, error) {
+func (readOnlyHandler) Get(context.Context, api.Client, string, resource.ReadOptions) (printer.Object, error) {
 	return nil, nil
 }
-func (readOnlyHandler) List(context.Context, api.Client) ([]printer.Object, error) {
+func (readOnlyHandler) List(context.Context, api.Client, resource.ReadOptions) ([]printer.Object, error) {
 	return nil, nil
 }
 func (readOnlyHandler) Describe(context.Context, api.Client, string, io.Writer) error { return nil }

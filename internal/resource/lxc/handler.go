@@ -57,33 +57,34 @@ func (h *Handler) Columns(bool) []printer.Column {
 	}
 }
 
-// List implements resource.Handler. The objects are built from the
-// cluster resource list alone — one API call — which is all a table
-// needs. The list row lacks what only the config has (unprivileged,
-// volumes, NICs), so each object reads its config when, and only when,
-// it is serialized: `get ct -o yaml` without a name round-trips into
-// apply like the named form, while the table output stays one call.
-func (h *Handler) List(ctx context.Context, c api.Client) ([]printer.Object, error) {
+// List implements resource.Handler. Without opts.Detail the objects
+// are built from the cluster resource list alone (one API call), which
+// is all the default table needs. With it, each container's config is
+// read, and its interfaces while it runs, in parallel (#96): the yaml
+// and json forms then round-trip into apply like the named form.
+func (h *Handler) List(ctx context.Context, c api.Client, opts resource.ReadOptions) ([]printer.Object, error) {
 	guests, err := c.ListGuests(ctx)
 	if err != nil {
 		return nil, err
 	}
-	var cts []*LinuxContainer
+	var summaries []api.GuestSummary
 	for _, g := range guests {
-		if g.Type != "lxc" {
-			continue
+		if g.Type == "lxc" {
+			summaries = append(summaries, g)
 		}
-		ct := newLinuxContainerFromSummary(g)
-		ct.full = func() (*LinuxContainer, error) {
-			cfg, err := c.LxcConfig(ctx, &api.GuestRef{VMID: g.VMID, Node: g.Node, Type: g.Type})
-			if err != nil {
-				return nil, err
-			}
-			return newLinuxContainerFromConfig(g, cfg), nil
-		}
-		cts = append(cts, ct)
 	}
-	sort.Slice(cts, func(i, j int) bool { return cts[i].Status.VMID < cts[j].Status.VMID })
+	sort.Slice(summaries, func(i, j int) bool { return summaries[i].VMID < summaries[j].VMID })
+
+	cts := make([]*LinuxContainer, len(summaries))
+	if opts.Detail {
+		resource.ForEach(ctx, len(summaries), opts.Concurrency, func(ctx context.Context, i int) {
+			cts[i] = readDetail(ctx, c, summaries[i])
+		})
+	} else {
+		for i, g := range summaries {
+			cts[i] = newLinuxContainerFromSummary(g)
+		}
+	}
 
 	objs := make([]printer.Object, len(cts))
 	for i, ct := range cts {
@@ -93,8 +94,9 @@ func (h *Handler) List(ctx context.Context, c api.Client) ([]printer.Object, err
 }
 
 // Get implements resource.Handler. The returned object round-trips:
-// `get ct x -o yaml | pvectl apply -f -` applies as unchanged.
-func (h *Handler) Get(ctx context.Context, c api.Client, name string) (printer.Object, error) {
+// `get ct x -o yaml | pvectl apply -f -` applies as unchanged. With
+// opts.Detail the container's interfaces are read as well.
+func (h *Handler) Get(ctx context.Context, c api.Client, name string, opts resource.ReadOptions) (printer.Object, error) {
 	summary, err := h.findLxc(ctx, c, name)
 	if err != nil {
 		return nil, err
@@ -103,7 +105,11 @@ func (h *Handler) Get(ctx context.Context, c api.Client, name string) (printer.O
 	if err != nil {
 		return nil, err
 	}
-	return newLinuxContainerFromConfig(*summary, cfg), nil
+	ct := newLinuxContainerFromConfig(*summary, cfg)
+	if opts.Detail {
+		ct.readNetwork(ctx, c, *summary)
+	}
+	return ct, nil
 }
 
 // Delete implements resource.Deleter.
@@ -135,7 +141,7 @@ func (h *Handler) Stop(ctx context.Context, c api.Client, name string) error {
 
 // Describe implements resource.Handler.
 func (h *Handler) Describe(ctx context.Context, c api.Client, name string, w io.Writer) error {
-	obj, err := h.Get(ctx, c, name)
+	obj, err := h.Get(ctx, c, name, resource.ReadOptions{Detail: true})
 	if err != nil {
 		return err
 	}

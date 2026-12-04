@@ -53,20 +53,33 @@ func (h *Handler) Columns(bool) []printer.Column {
 	}
 }
 
-// List implements resource.Handler. It builds objects from the cluster
-// resource list alone — one API call, no per-VM config fetches.
-func (h *Handler) List(ctx context.Context, c api.Client) ([]printer.Object, error) {
+// List implements resource.Handler. Without opts.Detail it builds
+// objects from the cluster resource list alone: one API call, no
+// per-VM reads. With it, each VM's config and network are read too, in
+// parallel (#96), and the rows keep VMID order.
+func (h *Handler) List(ctx context.Context, c api.Client, opts resource.ReadOptions) ([]printer.Object, error) {
 	guests, err := c.ListGuests(ctx)
 	if err != nil {
 		return nil, err
 	}
-	var vms []*VM
+	var summaries []api.GuestSummary
 	for _, g := range guests {
 		if g.Type == "qemu" {
-			vms = append(vms, newVMFromSummary(g))
+			summaries = append(summaries, g)
 		}
 	}
-	sort.Slice(vms, func(i, j int) bool { return vms[i].Status.VMID < vms[j].Status.VMID })
+	sort.Slice(summaries, func(i, j int) bool { return summaries[i].VMID < summaries[j].VMID })
+
+	vms := make([]*VM, len(summaries))
+	if opts.Detail {
+		resource.ForEach(ctx, len(summaries), opts.Concurrency, func(ctx context.Context, i int) {
+			vms[i] = readDetail(ctx, c, summaries[i])
+		})
+	} else {
+		for i, g := range summaries {
+			vms[i] = newVMFromSummary(g)
+		}
+	}
 
 	objs := make([]printer.Object, len(vms))
 	for i, vm := range vms {
@@ -76,8 +89,9 @@ func (h *Handler) List(ctx context.Context, c api.Client) ([]printer.Object, err
 }
 
 // Get implements resource.Handler. The returned object round-trips:
-// `get vm x -o yaml | pvectl apply -f -` applies as unchanged.
-func (h *Handler) Get(ctx context.Context, c api.Client, name string) (printer.Object, error) {
+// `get vm x -o yaml | pvectl apply -f -` applies as unchanged. With
+// opts.Detail the VM's network is read as well.
+func (h *Handler) Get(ctx context.Context, c api.Client, name string, opts resource.ReadOptions) (printer.Object, error) {
 	summary, err := h.findQemu(ctx, c, name)
 	if err != nil {
 		return nil, err
@@ -86,7 +100,11 @@ func (h *Handler) Get(ctx context.Context, c api.Client, name string) (printer.O
 	if err != nil {
 		return nil, err
 	}
-	return newVMFromConfig(*summary, cfg), nil
+	vm := newVMFromConfig(*summary, cfg)
+	if opts.Detail {
+		vm.readNetwork(ctx, c, *summary, cfg)
+	}
+	return vm, nil
 }
 
 // Delete implements resource.Handler.
@@ -118,7 +136,7 @@ func (h *Handler) Stop(ctx context.Context, c api.Client, name string) error {
 
 // Describe implements resource.Handler.
 func (h *Handler) Describe(ctx context.Context, c api.Client, name string, w io.Writer) error {
-	obj, err := h.Get(ctx, c, name)
+	obj, err := h.Get(ctx, c, name, resource.ReadOptions{Detail: true})
 	if err != nil {
 		return err
 	}

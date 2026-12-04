@@ -8,8 +8,6 @@
 package lxc
 
 import (
-	"encoding/json"
-
 	"github.com/cyokozai/pvectl/internal/runtime"
 )
 
@@ -196,41 +194,10 @@ type LinuxContainer struct {
 	Spec             Spec               `yaml:"spec" json:"spec"`
 	Status           *Status            `yaml:"status,omitempty" json:"status,omitempty"`
 
-	// full, when set, reads the container's config and returns the
-	// round-trippable object. List sets it because the cluster list row
-	// alone cannot be applied back; it runs only on serialization.
-	full func() (*LinuxContainer, error)
-}
-
-// plainLinuxContainer has LinuxContainer's fields and tags but none of
-// its methods, so marshaling it does not recurse into MarshalYAML.
-type plainLinuxContainer LinuxContainer
-
-// resolved returns the object to serialize: the config-backed one when
-// this object came from a list row, else the object itself.
-func (c *LinuxContainer) resolved() (*plainLinuxContainer, error) {
-	if c.full == nil {
-		return (*plainLinuxContainer)(c), nil
-	}
-	full, err := c.full()
-	if err != nil {
-		return nil, err
-	}
-	return (*plainLinuxContainer)(full), nil
-}
-
-// MarshalYAML implements yaml.Marshaler (see full).
-func (c *LinuxContainer) MarshalYAML() (any, error) {
-	return c.resolved()
-}
-
-// MarshalJSON implements json.Marshaler (see full).
-func (c *LinuxContainer) MarshalJSON() ([]byte, error) {
-	obj, err := c.resolved()
-	if err != nil {
-		return nil, err
-	}
-	return json.Marshal(obj)
+	// configErr is why a detailed read could not read the config.
+	configErr error
+	// network is set by a detailed read.
+	network *guestNetwork
 }
 
 // GetKind implements printer.Object.

@@ -1,6 +1,8 @@
 package cmd
 
 import (
+	"context"
+
 	"github.com/spf13/cobra"
 
 	"github.com/cyokozai/pvectl/internal/cliopt"
@@ -30,19 +32,31 @@ func newGetCmd(f *cliopt.Factory, reg *resource.Registry) *cobra.Command {
 				return err
 			}
 
+			// Only the outputs that show per-guest detail pay for it: the
+			// default table and -o name stay one API call (ADR-009 §4).
+			opts := resource.ReadOptions{
+				Detail: format == printer.FormatWide || format == printer.FormatYAML || format == printer.FormatJSON,
+			}
 			var objs []printer.Object
 			if len(args) == 1 {
-				objs, err = h.List(cmd.Context(), client)
+				objs, err = h.List(cmd.Context(), client, opts)
 				if err != nil {
 					return err
 				}
 			} else {
-				for _, name := range args[1:] {
-					obj, err := h.Get(cmd.Context(), client, name)
+				// Names are read in parallel (#96) and printed in the
+				// order given; the first failing name, in that order,
+				// fails the command as before.
+				names := args[1:]
+				objs = make([]printer.Object, len(names))
+				errs := make([]error, len(names))
+				resource.ForEach(cmd.Context(), len(names), opts.Concurrency, func(ctx context.Context, i int) {
+					objs[i], errs[i] = h.Get(ctx, client, names[i], opts)
+				})
+				for _, err := range errs {
 					if err != nil {
 						return err
 					}
-					objs = append(objs, obj)
 				}
 			}
 			return printer.Print(cmd.OutOrStdout(), format, objs, h.Columns(format == printer.FormatWide))

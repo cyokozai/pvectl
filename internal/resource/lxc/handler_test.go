@@ -13,6 +13,7 @@ import (
 	"github.com/cyokozai/pvectl/internal/api"
 	"github.com/cyokozai/pvectl/internal/api/apitest"
 	"github.com/cyokozai/pvectl/internal/printer"
+	"github.com/cyokozai/pvectl/internal/resource"
 )
 
 // seededFake holds two containers, a VM, and a VM that shares its name
@@ -46,7 +47,7 @@ func TestHandlerIdentity(t *testing.T) {
 
 func TestListOnlyContainersSorted(t *testing.T) {
 	f := seededFake()
-	objs, err := NewHandler().List(context.Background(), f)
+	objs, err := NewHandler().List(context.Background(), f, resource.ReadOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,13 +65,14 @@ func TestListOnlyContainersSorted(t *testing.T) {
 	}
 }
 
-// TestListTableReadsNoConfig keeps the table one API call: a failing
-// config read must not matter until the objects are serialized.
+// TestListTableReadsNoConfig keeps the table one API call: without
+// Detail a failing config read never matters. With Detail it costs
+// only the row: the command still lists every container.
 func TestListTableReadsNoConfig(t *testing.T) {
 	f := seededFake()
 	f.Err = map[string]error{"LxcConfig": errors.New("config read")}
 	h := NewHandler()
-	objs, err := h.List(context.Background(), f)
+	objs, err := h.List(context.Background(), f, resource.ReadOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,15 +80,19 @@ func TestListTableReadsNoConfig(t *testing.T) {
 	if err := printer.Print(&buf, printer.FormatTable, objs, h.Columns(false)); err != nil {
 		t.Fatalf("table output read the config: %v", err)
 	}
-	if err := printer.Print(&buf, printer.FormatYAML, objs, nil); err == nil || !strings.Contains(err.Error(), "config read") {
-		t.Errorf("yaml output error = %v, want the config read failure", err)
+	detailed, err := h.List(context.Background(), f, resource.ReadOptions{Detail: true})
+	if err != nil || len(detailed) != len(objs) {
+		t.Fatalf("detailed list = %d objects, %v; want %d and no error", len(detailed), err, len(objs))
+	}
+	if ct := detailed[0].(*LinuxContainer); ct.configErr == nil || !strings.Contains(ct.configErr.Error(), "config read") {
+		t.Errorf("configErr = %v, want the config read failure", ct.configErr)
 	}
 }
 
 // TestListYAMLRoundTrips is the unnamed `get ct -o yaml`: each document
 // carries what only the config has (unprivileged, volumes, NICs).
 func TestListYAMLRoundTrips(t *testing.T) {
-	objs, err := NewHandler().List(context.Background(), seededFake())
+	objs, err := NewHandler().List(context.Background(), seededFake(), resource.ReadOptions{Detail: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +122,7 @@ func TestListYAMLRoundTrips(t *testing.T) {
 
 func TestGetResolvesOnlyContainers(t *testing.T) {
 	f := seededFake()
-	obj, err := NewHandler().Get(context.Background(), f, "web-01")
+	obj, err := NewHandler().Get(context.Background(), f, "web-01", resource.ReadOptions{})
 	if err != nil {
 		t.Fatalf("Get(web-01) error = %v; the VM of the same name must not interfere", err)
 	}
@@ -131,7 +137,7 @@ func TestGetResolvesOnlyContainers(t *testing.T) {
 }
 
 func TestGetNotFoundHintsAtVM(t *testing.T) {
-	_, err := NewHandler().Get(context.Background(), seededFake(), "vm-only")
+	_, err := NewHandler().Get(context.Background(), seededFake(), "vm-only", resource.ReadOptions{})
 	if !errors.Is(err, api.ErrNotFound) {
 		t.Fatalf("Get(vm-only) error = %v, want ErrNotFound", err)
 	}
@@ -143,7 +149,7 @@ func TestGetNotFoundHintsAtVM(t *testing.T) {
 func TestGetAmbiguous(t *testing.T) {
 	f := seededFake()
 	f.AddGuest(api.GuestSummary{VMID: 202, Name: "db", Node: "pve1", Type: "lxc"}, nil)
-	_, err := NewHandler().Get(context.Background(), f, "db")
+	_, err := NewHandler().Get(context.Background(), f, "db", resource.ReadOptions{})
 	if !errors.Is(err, api.ErrAmbiguousName) || !strings.Contains(err.Error(), "201") || !strings.Contains(err.Error(), "202") {
 		t.Errorf("error = %v, want ambiguous with both vmids", err)
 	}
