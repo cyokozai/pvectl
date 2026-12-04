@@ -1,11 +1,14 @@
 blank_issues_enabled: true
 contact_links:
-  - name: 質問・使い方の相談
+  - name: Questions and usage help
     url: https://github.com/cyokozai/pvectl/discussions
-    about: 「バグなのか使い方の問題なのか分からない」段階の話はこちらへ。切り分けが済んでから issue を立てても構いません。
-  - name: 脆弱性の報告
+    about: For "is this a bug or am I using it wrong?" questions. You may also open an issue after you have narrowed it down. 日本語でも質問できます。
+  - name: Report a vulnerability
     url: https://github.com/cyokozai/pvectl/security/advisories/new
-    about: セキュリティ上の問題は public issue に書かないでください。GitHub の Private vulnerability reporting を使ってください。
-  - name: 貢献の手引き
+    about: Do not report security issues in a public issue. Use GitHub's Private vulnerability reporting.
+  - name: Contributing guide
+    url: https://github.com/cyokozai/pvectl/blob/main/CONTRIBUTING.md
+    about: What changes we accept and don't, the development environment, and how to add a new resource kind.
+  - name: 貢献の手引き（日本語）
     url: https://github.com/cyokozai/pvectl/blob/main/CONTRIBUTING.jp.md
-    about: 受け入れる変更・受け入れない変更の基準、開発環境、新しいリソース種別の追加手順。
+    about: 受け入れる変更・受け入れない変更の基準、開発環境、新しいリソース種別の追加手順（日本語版）。

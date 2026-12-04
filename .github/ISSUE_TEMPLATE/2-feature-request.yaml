@@ -1,0 +1,89 @@
+name: Feature request
+description: You want pvectl to do something it can't do today
+title: "[Feature] "
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ### Not sure which template to pick?
+
+        - **Bug report** ... something that should work doesn't, or the output or behavior looks wrong
+        - **Feature request** (this template) ... you want pvectl to do something it can't do today
+
+        If you are unsure, just use this one. We will sort it out.
+
+        Japanese templates are also available (新機能・改良要望（日本語）). Please choose whichever language you prefer.
+
+        pvectl deliberately keeps its scope narrow, so we may decline a request even if it is useful.
+        The criteria are in
+        [CONTRIBUTING.md](https://github.com/cyokozai/pvectl/blob/main/CONTRIBUTING.md),
+        but **you don't need to read it first.** Just write your request.
+
+  - type: dropdown
+    id: target-feature
+    attributes:
+      label: Which feature is this about?
+      description: Pick the closest one.
+      options:
+        - get / describe (display)
+        - apply / diff (declarative apply)
+        - delete
+        - start / stop (power operations)
+        - exec (run a command in the guest; VM only)
+        - migrate (move between nodes)
+        - config (config and contexts, including config init)
+        - completion / version
+        - Manifest (spec) syntax, for VirtualMachine or LinuxContainer
+        - New resource kind (Storage / Network / Pool, etc.)
+        - Not sure / general
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem you have, and why you want this
+      description: |
+        Start from **the problem you have**, not from a solution. Knowing where you get stuck
+        sometimes leads to a solution we hadn't thought of.
+      placeholder: When I create 10 VMs at once, writing a separate manifest for each one is tedious
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you would like to happen
+      description: If you have a command or manifest shape in mind, please include an example.
+      placeholder: |
+        Example: I want `pvectl apply -f vms/` to apply every manifest in the directory at once
+    validations:
+      required: true
+
+  - type: textarea
+    id: workaround
+    attributes:
+      label: How do you handle it today? (optional)
+      description: Manual steps, shell scripts, the Web UI, `spec.raw`, and so on. If you can't work around it, "I can't" is fine.
+    validations:
+      required: false
+
+  - type: dropdown
+    id: urgency
+    attributes:
+      label: Urgency
+      options:
+        - I need it right away
+        - Soon
+        - Whenever
+    validations:
+      required: true
+
+  - type: textarea
+    id: additional
+    attributes:
+      label: References and notes (optional)
+      description: How other tools (kubectl / KubeVirt / the Terraform provider, etc.) handle it, links, related issues, and so on.
+    validations:
+      required: false
