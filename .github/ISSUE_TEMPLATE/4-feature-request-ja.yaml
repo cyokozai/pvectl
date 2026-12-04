@@ -1,6 +1,6 @@
 name: 新機能・改良要望（日本語）
 description: 今はできないことを、できるようにしてほしいときはこちら
-title: "[要望] "
+title: "[Feature] "
 labels: [enhancement]
 body:
   - type: markdown

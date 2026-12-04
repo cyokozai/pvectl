@@ -1,6 +1,6 @@
 name: バグ報告（日本語）
 description: 「本来できるはずのこと」ができない・表示や動きがおかしいときはこちら
-title: "[バグ] "
+title: "[Bug] "
 labels: [bug]
 body:
   - type: markdown
