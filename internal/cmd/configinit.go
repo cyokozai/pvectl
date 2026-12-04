@@ -485,10 +485,15 @@ func warnUnkept(p *initPrompter, interactive bool, path string) error {
 	return nil
 }
 
-// warnOpenDir warns when the config directory is open to other users.
-// It is not changed: with --config it may be a directory the user
-// shares on purpose.
+// warnOpenDir warns when pvectl's own default config directory (~/.pvectl)
+// is open to other users. Any other directory (--config, PVECTL_CONFIG,
+// $HOME, /tmp) is not pvectl's to judge: it may be shared on purpose, and
+// the file itself is written 0600. Nothing is changed.
 func warnOpenDir(out io.Writer, dir string) {
+	def, err := config.DefaultConfigDir()
+	if err != nil || filepath.Clean(dir) != filepath.Clean(def) {
+		return
+	}
 	st, err := os.Stat(dir)
 	if err != nil || st.Mode().Perm()&0o077 == 0 {
 		return
@@ -541,9 +546,12 @@ func isCertError(err error) bool {
 }
 
 func checkServerURL(s string) error {
+	if strings.TrimSpace(s) == "" {
+		return errors.New("a server URL is required (e.g. https://pve.example.com:8006)")
+	}
 	u, err := url.Parse(strings.TrimSpace(s))
 	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
-		return fmt.Errorf("%q is not a server URL; it must start with https:// (e.g. https://pve.example.com:8006)", s)
+		return fmt.Errorf("%q is not a server URL; it must start with https:// or http:// (e.g. https://pve.example.com:8006)", s)
 	}
 	return nil
 }
