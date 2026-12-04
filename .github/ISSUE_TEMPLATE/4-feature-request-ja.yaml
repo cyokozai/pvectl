@@ -1,4 +1,4 @@
-name: 新機能・改良要望
+name: 新機能・改良要望（日本語）
 description: 今はできないことを、できるようにしてほしいときはこちら
 title: "[要望] "
 labels: [enhancement]
@@ -12,6 +12,8 @@ body:
         - **新機能・改良要望**（このテンプレート） … 今はできないことを、できるようにしてほしい
 
         迷ったらこのままで構いません。こちらで振り分けます。
+
+        英語のテンプレート（Feature request）もあります。使いやすい言語のほうを選んでください。
 
         pvectl は扱う範囲を意図的に狭くしているため、有用でもお断りすることがあります。
         判断の基準は
@@ -28,12 +30,12 @@ body:
         - apply / diff（宣言的な適用）
         - delete
         - start / stop（電源操作）
-        - exec（ゲスト内コマンド実行）
+        - exec（ゲスト内コマンド実行。VM のみ）
         - migrate（ノード間移動）
-        - config（設定・コンテキスト）
+        - config（設定・コンテキスト。config init を含む）
         - completion / version
-        - マニフェスト（spec）の書き方
-        - 新しいリソース種別（Container / Storage / Network など）
+        - マニフェスト（spec）の書き方（VirtualMachine・LinuxContainer）
+        - 新しいリソース種別（Storage / Network / Pool など）
         - わからない・全体のこと
     validations:
       required: true
