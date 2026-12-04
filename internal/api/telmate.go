@@ -20,6 +20,9 @@ import (
 type telmateClient struct {
 	c   *proxmox.Client
 	log *verbose.Logger
+	// guests holds the cluster list for the life of this client, which
+	// is one command (#95). Every write drops it.
+	guests *guestCache
 }
 
 func newTelmateClient(ctx context.Context, node config.Node, user config.User, opts Options) (*telmateClient, error) {
@@ -68,15 +71,23 @@ func newTelmateClient(ctx context.Context, node config.Node, user config.User, o
 		return nil, fmt.Errorf("no authentication method configured (set token or username/password)")
 	}
 
-	return &telmateClient{c: client, log: log}, nil
+	return &telmateClient{c: client, log: log, guests: &guestCache{}}, nil
 }
 
 // task brackets a task-bearing call; see logTask.
+// Every task-bearing call is a write, so it also drops the cached
+// cluster list: whatever it did (create, delete, start, migrate, a
+// rename) may show up there.
 func (t *telmateClient) task(what string, params map[string]any) func(error) {
-	return logTask(t.log, what, params)
+	return t.guests.dropAfter(logTask(t.log, what, params))
 }
 
 func (t *telmateClient) ListGuests(ctx context.Context) ([]GuestSummary, error) {
+	return t.guests.get(func() ([]GuestSummary, error) { return t.listGuests(ctx) })
+}
+
+// listGuests reads /cluster/resources?type=vm from the server.
+func (t *telmateClient) listGuests(ctx context.Context) ([]GuestSummary, error) {
 	list, err := t.c.GetResourceList(ctx, "vm")
 	if err != nil {
 		return nil, fmt.Errorf("failed to list guests: %w", err)
@@ -300,7 +311,7 @@ func (t *telmateClient) Raw() RawClient { return t.raw() }
 
 // raw is Raw without the interface, for the paths inside this package
 // that need rawClient's unexported helpers.
-func (t *telmateClient) raw() rawClient { return rawClient{c: t.c, log: t.log} }
+func (t *telmateClient) raw() rawClient { return rawClient{c: t.c, log: t.log, guests: t.guests} }
 
 // guestType defaults an unset ref type to qemu so callers that built a
 // ref by hand still produce a valid path.
