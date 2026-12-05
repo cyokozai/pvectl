@@ -136,3 +136,17 @@ pvectl 側の約束は「呼ぶ側がこれらを組める材料を揃える」�
 - `docs/quick-start/manifests.md`: `status.ipAddresses` と `-o wide` の IP 列
 - ADR-004: Config に `features` トップレベルが増える（追補で参照）
 - ADR-005: 「`--prune` は所有権表明の設計が固まる M3 以降」と書いている。本 ADR がその所有権表明の最初の形になるが、`--prune` の採否は引き続き別に判断する
+
+## 追補（2026-12-05、利用者の決定: IP が取れないときの表示と wide の範囲）
+
+§4-3 の「どちらも無ければ空欄」を改める。issue #97 で利用者が次のとおり決めた。
+
+- **IP が取れないときは、原因を短いメッセージでセルに出す**。空欄では「agent が無い」「止まっている」「応答しない」「権限が無い」の区別が付かず、§4 の「IP が出ないのは不具合ではなく agent 未導入である」という説明を利用者に毎回させることになるため
+  - セルの値: `<stopped>`（ゲストが止まっている）、`<no agent>`（VM の config で agent が無効）、`<agent not running>`（agent が応答しない）、`<timeout>`（6 秒以内に答えが無い）、`<forbidden>`（HTTP 403。VM は `VM.GuestAgent.Audit`、コンテナは `VM.Audit` が要る）、`<error>`（それ以外）
+  - 詳しい理由は `describe` と `-v 2` に出す
+- §4-2 の `ipconfig0` で補う段は残し、全 `ipconfigN`（コンテナは `netN` の `ip=`）に広げる。補った値には `*` を付け、`status.ipAddressesFrom: config` とする。補うのはゲストが動いているときだけ（止まっている VM の「使うはずのアドレス」は推測なので出さない）
+- `-o wide` には、ハイパーバイザー側で分かる外部の情報（使用量・HA・lock・pool、NIC の model・MAC・bridge・VLAN・firewall）を出す。ゲスト OS の中の情報（agent から取れる OS 名・ホスト名・ファイルシステムなど）は出さない。例外は agent 経由の IP
+- NIC が複数あるときは項目ごとに列を分け、各列の値を `net0`、`net1`、… の順にカンマでつなぐ
+- `CORES` 列は `vCPUS` に改名する（中身はソケット数 × コア数、`vcpus` があればその値で、変えない）
+- 同日、利用者の指示で `-o yaml` / `-o json` にも同じ情報を省略せずに出すことにした。§4 の `status.ipAddresses` に加え、`status.networks`・`status.interfaces`・使用量・`status.ipAddressesFrom`・`status.ipAddressesError` を出す。`status` は apply の比較対象ではない（ADR-006 §8）ので、出力はそのまま apply して `unchanged` になる
+- 追加の呼び出し（config と agent）は §4 のとおり既定の table と `-o name` では行わず、`-o wide`・`-o yaml`・`-o json` で行う。同時 8 本までの並列で、agent への問い合わせは再試行せず 6 秒で諦める（issue #96、#98）

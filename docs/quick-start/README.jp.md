@@ -222,6 +222,72 @@ cat vm.yaml | pvectl apply -f -
 pvectl delete -f vm.yaml
 ```
 
+### `get` が出力の形式ごとに読むもの
+
+| 出力 | 読むもの | 呼び出しの回数 |
+|---|---|---|
+| 表（既定）、`-o name` | クラスタのリソース一覧 | 1 |
+| `-o wide`、`-o yaml`、`-o json` | 一覧と、各ゲストの config、動いているゲストのアドレス | 1 + ゲストごとに最大 2 |
+
+ゲストごとの読み取りは同時に 8 本までの並列で行い、行は VMID の順のまま出す。
+VM のアドレスは QEMU ゲストエージェントから読む。問い合わせるのは、VM が動いていて
+config でエージェントが有効なときだけである。コンテナのアドレスはエージェント不要の
+`GET /nodes/{node}/lxc/{vmid}/interfaces` から読む。エージェントへの問い合わせは
+1 回きりで再試行せず、6 秒で諦める。応答しないゲストが 1 台あっても、その行が
+欠けるだけでコマンドは終わる。
+
+```console
+$ pvectl get vm
+NAME              VMID   NODE   STATUS    vCPUS   MEMORY
+web               120    pve1   running   4       2048Mi
+
+$ pvectl get vm -o wide
+NAME   VMID   NODE   STATUS    vCPUS   MEMORY   UPTIME   CPU%   MEM-USED   DISK     NETIN   NETOUT   HA        LOCK   POOL   IP                MODEL          MAC                                   BRIDGE        VLAN   FW       TAGS
+web    120    pve1   running   4       2048Mi   1h0m     12%    1.0Gi      32.0Gi   3.0Gi   512Mi    started   -      -      192.0.2.10 (+2)   virtio,e1000   BC:24:11:00:00:01,BC:24:11:00:00:02   vmbr0,vmbr1   30,-   on,off
+off    122    pve2   stopped   4       4096Mi   -        -      -          16.0Gi   -       -        -         -      lab    <stopped>         virtio         BC:24:11:00:00:04                     vmbr0         -      off
+```
+
+- `vCPUS` はクラスタが数える仮想 CPU の数（ソケット数 × コア数。`vcpus` を設定していればその値）
+- NIC が複数あると、`MODEL` から `FW` までの列は NIC ごとの値を `net0`、`net1`、… の順に
+  カンマでつなぐ。値の無い NIC（VLAN タグが無いなど）は `-` で示す
+- `IP` は最初のアドレス（IPv4 が先。ループバックとリンクローカルは除く）と、残りの数 `(+N)` を出す。
+  末尾の `*` は、エージェントから何も得られず、config の静的な値（VM は `ipconfigN`、
+  コンテナは `netN` の `ip=`）で補ったことを示す。アドレスが無いときは理由を出す:
+  `<stopped>`、`<no agent>`（VM の config でエージェントが無効）、`<agent not running>`、
+  `<timeout>`、`<forbidden>`（トークンに `VM.GuestAgent.Audit` が無い）、`<error>`。
+  詳しい理由は `describe` と `-v 2` に出る
+
+`-o yaml` と `-o json` は、同じ値を省略せずに `status` の下に出す: `memoryUsedBytes`、
+`diskBytes`、`netInBytes`、`ha`、`lock`、`pool` など、`networks`（全 NIC の `macAddress`、
+`bridge`、`vlan`、`firewall`、`rate`、`linkDown` など）、`interfaces`（ゲストが報告する IF）、
+`ipAddresses`、`ipAddressesFrom` / `ipAddressesError`。`status` は宣言ではなく観測した値で、
+`apply` は無視する。出力をそのまま apply しても `unchanged` になる。
+
+```yaml
+status:
+    vmid: 200
+    node: pve1
+    state: running
+    vcpus: 2
+    maxMemBytes: 1073741824
+    memoryUsedBytes: 314572800
+    networks:
+        - name: net0
+          model: virtio
+          macAddress: BC:24:11:00:00:20
+          bridge: vmbr0
+          vlan: 42
+          firewall: false
+    interfaces:
+        - name: eth0
+          macAddress: bc:24:11:00:00:20
+          ipAddresses:
+            - 192.0.2.20/24
+    ipAddresses:
+        - 192.0.2.20
+    ipAddressesFrom: guest
+```
+
 ## 5. 命令的動詞
 
 `start`、`stop`、`exec`、`migrate` は 1 回限りの操作である。これらはどのマニフェストにも
