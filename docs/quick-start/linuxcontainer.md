@@ -164,9 +164,12 @@ pvectl apply -f web-01.yaml      # unchanged
 ```
 
 Both the named and the unnamed form round-trip: applying the output reports
-`unchanged`. The table output (`get ct`, `-o wide`) reads the cluster resource
-list once; the `yaml` and `json` forms of the unnamed `get` additionally read
-each container's config, one API call per container.
+`unchanged`. The default table reads the cluster resource list once. `-o wide`,
+`yaml` and `json` additionally read each container's config, and the
+addresses of each running one from `GET /nodes/{node}/lxc/{vmid}/interfaces`
+(no agent needed), in parallel. The wide table adds the same columns as for a
+VM except `MODEL` (a container NIC is always veth), and the yaml carries them
+under `status`, which apply ignores (see [README.md](README.md#what-get-reads-per-output-format)).
 
 ## exec and migrate
 
@@ -180,6 +183,5 @@ each container's config, one API call per container.
 
 - `spec.template: true` (turning a guest into a template), for VMs and
   containers alike
-- the IP column in `-o wide`
 - restart migration of a running container, bind mounts and device
   pass-through as typed fields (use `raw`)

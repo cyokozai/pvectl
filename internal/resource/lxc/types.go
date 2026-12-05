@@ -8,8 +8,7 @@
 package lxc
 
 import (
-	"encoding/json"
-
+	"github.com/cyokozai/pvectl/internal/resource/guestnet"
 	"github.com/cyokozai/pvectl/internal/runtime"
 )
 
@@ -185,7 +184,55 @@ type Status struct {
 	State  string  `yaml:"state" json:"state"`
 	Uptime int64   `yaml:"uptime,omitempty" json:"uptime,omitempty"`
 	CPU    float64 `yaml:"cpu,omitempty" json:"cpu,omitempty"`
-	MaxMem uint64  `yaml:"maxMemBytes,omitempty" json:"maxMemBytes,omitempty"`
+	// VCPUs is what the cluster counts (the cores limit, or the node's
+	// cores when unlimited).
+	VCPUs  int    `yaml:"vcpus,omitempty" json:"vcpus,omitempty"`
+	MaxMem uint64 `yaml:"maxMemBytes,omitempty" json:"maxMemBytes,omitempty"`
+
+	MemoryUsed uint64 `yaml:"memoryUsedBytes,omitempty" json:"memoryUsedBytes,omitempty"`
+	Disk       uint64 `yaml:"diskBytes,omitempty" json:"diskBytes,omitempty"`
+	MaxDisk    uint64 `yaml:"maxDiskBytes,omitempty" json:"maxDiskBytes,omitempty"`
+	DiskRead   uint64 `yaml:"diskReadBytes,omitempty" json:"diskReadBytes,omitempty"`
+	DiskWrite  uint64 `yaml:"diskWriteBytes,omitempty" json:"diskWriteBytes,omitempty"`
+	NetIn      uint64 `yaml:"netInBytes,omitempty" json:"netInBytes,omitempty"`
+	NetOut     uint64 `yaml:"netOutBytes,omitempty" json:"netOutBytes,omitempty"`
+	HA         string `yaml:"ha,omitempty" json:"ha,omitempty"`
+	Lock       string `yaml:"lock,omitempty" json:"lock,omitempty"`
+	Pool       string `yaml:"pool,omitempty" json:"pool,omitempty"`
+	Template   bool   `yaml:"template,omitempty" json:"template,omitempty"`
+
+	// Networks is every NIC in the config, in netN order.
+	Networks []NetworkStatus `yaml:"networks,omitempty" json:"networks,omitempty"`
+	// ConfigError says why a detailed read could not read the config.
+	ConfigError string `yaml:"configError,omitempty" json:"configError,omitempty"`
+
+	// Interfaces is what /lxc/{vmid}/interfaces reports, loopback left
+	// out.
+	Interfaces []guestnet.Interface `yaml:"interfaces,omitempty" json:"interfaces,omitempty"`
+	// IPAddresses are the addresses the container can be reached at:
+	// IPv4 first, loopback and link-local left out.
+	IPAddresses []string `yaml:"ipAddresses,omitempty" json:"ipAddresses,omitempty"`
+	// IPAddressesFrom is guest (read from the running container) or
+	// config (that read failed; these are the static netN ip= values).
+	IPAddressesFrom string `yaml:"ipAddressesFrom,omitempty" json:"ipAddressesFrom,omitempty"`
+	// IPAddressesError says why the addresses could not be read.
+	IPAddressesError string `yaml:"ipAddressesError,omitempty" json:"ipAddressesError,omitempty"`
+}
+
+// NetworkStatus is one NIC as the config describes it, including the
+// generated MAC that spec.networks leaves out.
+type NetworkStatus struct {
+	Name       string `yaml:"name" json:"name"`
+	Interface  string `yaml:"interface,omitempty" json:"interface,omitempty"`
+	MACAddress string `yaml:"macAddress,omitempty" json:"macAddress,omitempty"`
+	Bridge     string `yaml:"bridge,omitempty" json:"bridge,omitempty"`
+	VLAN       int    `yaml:"vlan,omitempty" json:"vlan,omitempty"`
+	Trunks     string `yaml:"trunks,omitempty" json:"trunks,omitempty"`
+	Firewall   bool   `yaml:"firewall" json:"firewall"`
+	// Rate is the bandwidth limit in MB/s, as the config writes it.
+	Rate     string `yaml:"rate,omitempty" json:"rate,omitempty"`
+	LinkDown bool   `yaml:"linkDown,omitempty" json:"linkDown,omitempty"`
+	MTU      int    `yaml:"mtu,omitempty" json:"mtu,omitempty"`
 }
 
 // LinuxContainer is the printable, manifest-shaped object returned by
@@ -196,41 +243,10 @@ type LinuxContainer struct {
 	Spec             Spec               `yaml:"spec" json:"spec"`
 	Status           *Status            `yaml:"status,omitempty" json:"status,omitempty"`
 
-	// full, when set, reads the container's config and returns the
-	// round-trippable object. List sets it because the cluster list row
-	// alone cannot be applied back; it runs only on serialization.
-	full func() (*LinuxContainer, error)
-}
-
-// plainLinuxContainer has LinuxContainer's fields and tags but none of
-// its methods, so marshaling it does not recurse into MarshalYAML.
-type plainLinuxContainer LinuxContainer
-
-// resolved returns the object to serialize: the config-backed one when
-// this object came from a list row, else the object itself.
-func (c *LinuxContainer) resolved() (*plainLinuxContainer, error) {
-	if c.full == nil {
-		return (*plainLinuxContainer)(c), nil
-	}
-	full, err := c.full()
-	if err != nil {
-		return nil, err
-	}
-	return (*plainLinuxContainer)(full), nil
-}
-
-// MarshalYAML implements yaml.Marshaler (see full).
-func (c *LinuxContainer) MarshalYAML() (any, error) {
-	return c.resolved()
-}
-
-// MarshalJSON implements json.Marshaler (see full).
-func (c *LinuxContainer) MarshalJSON() ([]byte, error) {
-	obj, err := c.resolved()
-	if err != nil {
-		return nil, err
-	}
-	return json.Marshal(obj)
+	// configErr is why a detailed read could not read the config.
+	configErr error
+	// network is set by a detailed read.
+	network *guestNetwork
 }
 
 // GetKind implements printer.Object.

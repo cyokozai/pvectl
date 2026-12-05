@@ -44,6 +44,20 @@ type GuestSummary struct {
 	Mem    uint64
 	MaxMem uint64
 	Uptime int64
+
+	// Observed by the node, carried by the same list (#97). Byte
+	// counters, the I/O ones since the guest started.
+	Disk      uint64
+	MaxDisk   uint64
+	NetIn     uint64
+	NetOut    uint64
+	DiskRead  uint64
+	DiskWrite uint64
+	// HAState is the HA manager's state ("" when not HA-managed).
+	HAState string
+	// Lock is the guest's config lock (backup, migrate, ...), if any.
+	Lock     string
+	Template bool
 }
 
 // StorageVolume is one row of /nodes/{node}/storage/{storage}/content.
@@ -151,6 +165,16 @@ type Client interface {
 	// GuestExecStatus samples a command previously started by GuestExec.
 	GuestExecStatus(ctx context.Context, ref *GuestRef, pid int) (*ExecStatus, error)
 
+	// GuestInterfaces returns the guest's network interfaces as seen
+	// from inside: through the QEMU guest agent for a VM
+	// (GET /nodes/{node}/qemu/{vmid}/agent/network-get-interfaces), or
+	// GET /nodes/{node}/lxc/{vmid}/interfaces for a container. One
+	// attempt, bounded by Options.AgentTimeout. Failures match
+	// ErrGuestNotRunning, ErrGuestAgentNotConfigured,
+	// ErrGuestAgentUnavailable, ErrForbidden or
+	// context.DeadlineExceeded with errors.Is.
+	GuestInterfaces(ctx context.Context, ref *GuestRef) ([]GuestInterface, error)
+
 	// ListNodes returns the cluster's nodes. (GET /nodes)
 	ListNodes(ctx context.Context) ([]NodeSummary, error)
 
@@ -175,6 +199,9 @@ type Options struct {
 	// TaskTimeout bounds how long mutating calls wait for task
 	// completion. Zero means 5 minutes.
 	TaskTimeout time.Duration
+	// AgentTimeout bounds one GuestInterfaces call. Zero means
+	// DefaultAgentTimeout.
+	AgentTimeout time.Duration
 	// Logger receives the -v debug output. Nil (the -v=0 case) makes
 	// every log call a no-op and leaves the HTTP stack untouched.
 	Logger *verbose.Logger

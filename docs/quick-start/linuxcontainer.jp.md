@@ -157,9 +157,12 @@ pvectl apply -f web-01.yaml      # unchanged
 ```
 
 名前を付けた形も付けない形も round-trip する（出力を apply すると `unchanged`）。
-表の出力（`get ct`、`-o wide`）はクラスタのリソース一覧を 1 回読むだけである。
-名前を付けない `get` の `yaml` と `json` は、加えて各コンテナの config を読む
-（コンテナ 1 つにつき API 呼び出し 1 回）。
+既定の表はクラスタのリソース一覧を 1 回読むだけである。`-o wide`、`yaml`、`json` は、
+加えて各コンテナの config と、動いているコンテナのアドレスを
+`GET /nodes/{node}/lxc/{vmid}/interfaces`（エージェント不要）から並列に読む。
+wide の表には VM と同じ列が `MODEL` を除いて加わり（コンテナの NIC は常に veth）、
+yaml は同じ値を `status` の下に出す。apply は `status` を無視する
+（[README.jp.md](README.jp.md#get-が出力の形式ごとに読むもの) を参照）。
 
 ## exec と migrate
 
@@ -171,6 +174,5 @@ pvectl apply -f web-01.yaml      # unchanged
 ## まだ無いもの
 
 - `spec.template: true`（ゲストのテンプレート化）。VM とコンテナで同時に入れる
-- `-o wide` の IP 列
 - 稼働中のコンテナの restart 移行、bind mount とデバイスの透過の型付きフィールド
   （`raw` で書ける）

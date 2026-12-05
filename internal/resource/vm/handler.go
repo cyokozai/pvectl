@@ -12,6 +12,7 @@ import (
 	"github.com/cyokozai/pvectl/internal/api"
 	"github.com/cyokozai/pvectl/internal/printer"
 	"github.com/cyokozai/pvectl/internal/resource"
+	"github.com/cyokozai/pvectl/internal/resource/guestnet"
 	"github.com/cyokozai/pvectl/internal/runtime"
 	"github.com/cyokozai/pvectl/internal/verbose"
 )
@@ -39,34 +40,144 @@ func (h *Handler) Aliases() []string {
 	return []string{"vm", "vms", "virtualmachine", "virtualmachines"}
 }
 
-// Columns implements resource.Handler.
+// Columns implements resource.Handler. The default columns read the
+// cluster list only. The wide ones add what the hypervisor observes
+// (usage from the same list, NICs from the config) and the addresses
+// the guest agent reports, which get reads only for -o wide (#97).
+// A VM with several NICs shows each NIC column as a comma list in netN
+// order; status in -o yaml carries the same values unabridged.
 func (h *Handler) Columns(bool) []printer.Column {
+	vm := func(o printer.Object) *VM { return o.(*VM) }
+	running := func(o printer.Object) bool { return vm(o).Status.State == "running" }
+	usage := func(f func(*Status) uint64) func(printer.Object) string {
+		return func(o printer.Object) string {
+			if !running(o) {
+				return "-"
+			}
+			return guestnet.Bytes(f(vm(o).Status))
+		}
+	}
 	return []printer.Column{
-		{Name: "NAME", Extract: func(o printer.Object) string { return o.(*VM).Metadata.Name }},
-		{Name: "VMID", Extract: func(o printer.Object) string { return fmt.Sprintf("%d", o.(*VM).Status.VMID) }},
-		{Name: "NODE", Extract: func(o printer.Object) string { return o.(*VM).Status.Node }},
-		{Name: "STATUS", Extract: func(o printer.Object) string { return o.(*VM).Status.State }},
-		{Name: "CORES", Extract: func(o printer.Object) string { return fmt.Sprintf("%d", o.(*VM).Spec.Resources.CPU.Cores) }},
-		{Name: "MEMORY", Extract: func(o printer.Object) string { return fmt.Sprintf("%dMi", o.(*VM).Spec.Resources.Memory) }},
-		{Name: "UPTIME", WideOnly: true, Extract: func(o printer.Object) string { return formatUptime(o.(*VM).Status.Uptime) }},
-		{Name: "TAGS", WideOnly: true, Extract: func(o printer.Object) string { return strings.Join(o.(*VM).Spec.Tags, ",") }},
+		{Name: "NAME", Extract: func(o printer.Object) string { return vm(o).Metadata.Name }},
+		{Name: "VMID", Extract: func(o printer.Object) string { return fmt.Sprintf("%d", vm(o).Status.VMID) }},
+		{Name: "NODE", Extract: func(o printer.Object) string { return vm(o).Status.Node }},
+		{Name: "STATUS", Extract: func(o printer.Object) string { return vm(o).Status.State }},
+		{Name: "vCPUS", Extract: func(o printer.Object) string { return fmt.Sprintf("%d", vm(o).Status.VCPUs) }},
+		{Name: "MEMORY", Extract: func(o printer.Object) string { return fmt.Sprintf("%dMi", vm(o).Status.MaxMem>>20) }},
+		{Name: "UPTIME", WideOnly: true, Extract: func(o printer.Object) string { return formatUptime(vm(o).Status.Uptime) }},
+		{Name: "CPU%", WideOnly: true, Extract: func(o printer.Object) string {
+			if !running(o) {
+				return "-"
+			}
+			return fmt.Sprintf("%.0f%%", vm(o).Status.CPU*100)
+		}},
+		{Name: "MEM-USED", WideOnly: true, Extract: usage(func(s *Status) uint64 { return s.MemoryUsed })},
+		{Name: "DISK", WideOnly: true, Extract: func(o printer.Object) string { return diskCell(vm(o).Status) }},
+		{Name: "NETIN", WideOnly: true, Extract: usage(func(s *Status) uint64 { return s.NetIn })},
+		{Name: "NETOUT", WideOnly: true, Extract: usage(func(s *Status) uint64 { return s.NetOut })},
+		{Name: "HA", WideOnly: true, Extract: func(o printer.Object) string { return guestnet.OrDash(vm(o).Status.HA) }},
+		{Name: "LOCK", WideOnly: true, Extract: func(o printer.Object) string { return guestnet.OrDash(vm(o).Status.Lock) }},
+		{Name: "POOL", WideOnly: true, Extract: func(o printer.Object) string { return guestnet.OrDash(vm(o).Status.Pool) }},
+		{Name: "IP", WideOnly: true, Extract: func(o printer.Object) string { return vm(o).ipCell() }},
+		{Name: "MODEL", WideOnly: true, Extract: vmNICs(func(n NetworkStatus) string { return n.Model })},
+		{Name: "MAC", WideOnly: true, Extract: vmNICs(func(n NetworkStatus) string { return n.MACAddress })},
+		{Name: "BRIDGE", WideOnly: true, Extract: vmNICs(func(n NetworkStatus) string { return n.Bridge })},
+		{Name: "VLAN", WideOnly: true, Extract: vmNICs(func(n NetworkStatus) string {
+			if n.VLAN <= 0 {
+				return ""
+			}
+			return fmt.Sprintf("%d", n.VLAN)
+		})},
+		{Name: "FW", WideOnly: true, Extract: vmNICs(func(n NetworkStatus) string { return onOff(n.Firewall) })},
+		{Name: "TAGS", WideOnly: true, Extract: func(o printer.Object) string { return strings.Join(vm(o).Spec.Tags, ",") }},
 	}
 }
 
-// List implements resource.Handler. It builds objects from the cluster
-// resource list alone — one API call, no per-VM config fetches.
-func (h *Handler) List(ctx context.Context, c api.Client) ([]printer.Object, error) {
+// vmNICs renders one NIC property per NIC, joined in netN order. A
+// failed config read shows its reason instead.
+func vmNICs(field func(NetworkStatus) string) func(printer.Object) string {
+	return func(o printer.Object) string {
+		v := o.(*VM)
+		if v.configErr != nil {
+			return guestnet.Reason(v.configErr)
+		}
+		values := make([]string, len(v.Status.Networks))
+		for i, n := range v.Status.Networks {
+			values[i] = field(n)
+		}
+		return guestnet.Join(values)
+	}
+}
+
+// ipCell is the IP column: addresses, or why there are none.
+func (vm *VM) ipCell() string {
+	switch {
+	case vm.configErr != nil:
+		return guestnet.Reason(vm.configErr)
+	case vm.network == nil:
+		return "-"
+	}
+	return guestnet.Cell(vm.Status.IPAddresses, vm.Status.IPAddressesFrom == guestnet.FromConfig, vm.network.err)
+}
+
+// diskCell shows the disk size, and the used part when the node knows
+// it (for VMs it usually does not: the cluster list reports 0).
+func diskCell(s *Status) string {
+	if s.Disk > 0 {
+		return guestnet.Bytes(s.Disk) + "/" + guestnet.Bytes(s.MaxDisk)
+	}
+	if s.MaxDisk == 0 {
+		return "-"
+	}
+	return guestnet.Bytes(s.MaxDisk)
+}
+
+func onOff(b bool) string {
+	if b {
+		return "on"
+	}
+	return "off"
+}
+
+// List implements resource.Handler. Without opts.Detail it builds
+// objects from the cluster resource list alone: one API call, no
+// per-VM reads. With it, each VM's config and network are read too, in
+// parallel (#96), and the rows keep VMID order.
+func (h *Handler) List(ctx context.Context, c api.Client, opts resource.ReadOptions) ([]printer.Object, error) {
 	guests, err := c.ListGuests(ctx)
 	if err != nil {
 		return nil, err
 	}
-	var vms []*VM
+	var summaries []api.GuestSummary
 	for _, g := range guests {
 		if g.Type == "qemu" {
-			vms = append(vms, newVMFromSummary(g))
+			summaries = append(summaries, g)
 		}
 	}
-	sort.Slice(vms, func(i, j int) bool { return vms[i].Status.VMID < vms[j].Status.VMID })
+	sort.Slice(summaries, func(i, j int) bool { return summaries[i].VMID < summaries[j].VMID })
+
+	vms := make([]*VM, len(summaries))
+	if opts.Detail {
+		resource.ForEach(ctx, len(summaries), opts.Concurrency, func(ctx context.Context, i int) {
+			vms[i] = readDetail(ctx, c, summaries[i])
+		})
+		if opts.RequireConfig {
+			var errs []error
+			for _, obj := range vms {
+				if obj.configErr != nil {
+					errs = append(errs, fmt.Errorf("virtualmachine %q (vmid %d): config not read, so its spec cannot be printed: %w",
+						obj.Metadata.Name, obj.Status.VMID, obj.configErr))
+				}
+			}
+			if err := errors.Join(errs...); err != nil {
+				return nil, err
+			}
+		}
+	} else {
+		for i, g := range summaries {
+			vms[i] = newVMFromSummary(g)
+		}
+	}
 
 	objs := make([]printer.Object, len(vms))
 	for i, vm := range vms {
@@ -76,8 +187,9 @@ func (h *Handler) List(ctx context.Context, c api.Client) ([]printer.Object, err
 }
 
 // Get implements resource.Handler. The returned object round-trips:
-// `get vm x -o yaml | pvectl apply -f -` applies as unchanged.
-func (h *Handler) Get(ctx context.Context, c api.Client, name string) (printer.Object, error) {
+// `get vm x -o yaml | pvectl apply -f -` applies as unchanged. With
+// opts.Detail the VM's network is read as well.
+func (h *Handler) Get(ctx context.Context, c api.Client, name string, opts resource.ReadOptions) (printer.Object, error) {
 	summary, err := h.findQemu(ctx, c, name)
 	if err != nil {
 		return nil, err
@@ -86,7 +198,11 @@ func (h *Handler) Get(ctx context.Context, c api.Client, name string) (printer.O
 	if err != nil {
 		return nil, err
 	}
-	return newVMFromConfig(*summary, cfg), nil
+	vm := newVMFromConfig(*summary, cfg)
+	if opts.Detail {
+		vm.readNetwork(ctx, c, *summary, cfg)
+	}
+	return vm, nil
 }
 
 // Delete implements resource.Handler.
@@ -118,7 +234,7 @@ func (h *Handler) Stop(ctx context.Context, c api.Client, name string) error {
 
 // Describe implements resource.Handler.
 func (h *Handler) Describe(ctx context.Context, c api.Client, name string, w io.Writer) error {
-	obj, err := h.Get(ctx, c, name)
+	obj, err := h.Get(ctx, c, name, resource.ReadOptions{Detail: true})
 	if err != nil {
 		return err
 	}
@@ -145,6 +261,7 @@ func (h *Handler) Describe(ctx context.Context, c api.Client, name string, w io.
 	}
 	p("CPU:\t%s", cpuLine)
 	p("Memory:\t%d MB", vm.Spec.Resources.Memory)
+	describeUsage(p, vm.Status)
 	if vm.Spec.Description != "" {
 		p("Description:\t%s", vm.Spec.Description)
 	}
@@ -161,16 +278,7 @@ func (h *Handler) Describe(ctx context.Context, c api.Client, name string, w io.
 			p("%s", line)
 		}
 	}
-	if len(vm.Spec.Networks) > 0 {
-		p("Networks:\t")
-		for _, n := range vm.Spec.Networks {
-			line := fmt.Sprintf("  %s:\t%s bridge=%s", n.Name, n.Model, n.Bridge)
-			if n.Tag != nil && *n.Tag > 0 {
-				line += fmt.Sprintf(" vlan=%d", *n.Tag)
-			}
-			p("%s", line)
-		}
-	}
+	describeNetworks(p, vm)
 	if ci := vm.Spec.CloudInit; ci != nil {
 		p("CloudInit:\t")
 		if ci.User != "" {
@@ -302,5 +410,89 @@ func formatUptime(seconds int64) string {
 		return fmt.Sprintf("%dm%ds", m, seconds%60)
 	default:
 		return fmt.Sprintf("%ds", seconds)
+	}
+}
+
+// describeUsage prints what the node observes about the VM.
+func describeUsage(p func(string, ...any), st *Status) {
+	if st.State == "running" {
+		p("CPU Usage:\t%.0f%% of %d vCPUs", st.CPU*100, st.VCPUs)
+		p("Memory Used:\t%s of %s", guestnet.Bytes(st.MemoryUsed), guestnet.Bytes(st.MaxMem))
+		p("Network I/O:\tin %s, out %s", guestnet.Bytes(st.NetIn), guestnet.Bytes(st.NetOut))
+		p("Disk I/O:\tread %s, write %s", guestnet.Bytes(st.DiskRead), guestnet.Bytes(st.DiskWrite))
+	}
+	if st.MaxDisk > 0 {
+		p("Disk:\t%s", diskCell(st))
+	}
+	if st.HA != "" {
+		p("HA:\t%s", st.HA)
+	}
+	if st.Lock != "" {
+		p("Lock:\t%s", st.Lock)
+	}
+	if st.Pool != "" {
+		p("Pool:\t%s", st.Pool)
+	}
+	if st.Template {
+		p("Template:\ttrue")
+	}
+}
+
+// describeNetworks prints every NIC with all it carries, then the
+// addresses, or the full reason there are none.
+func describeNetworks(p func(string, ...any), vm *VM) {
+	st := vm.Status
+	if len(st.Networks) > 0 {
+		p("Networks:\t")
+		for _, n := range st.Networks {
+			line := fmt.Sprintf("  %s:\t%s", n.Name, n.Model)
+			if n.MACAddress != "" {
+				line += " mac=" + n.MACAddress
+			}
+			line += " bridge=" + n.Bridge
+			if n.VLAN > 0 {
+				line += fmt.Sprintf(" vlan=%d", n.VLAN)
+			}
+			if n.Trunks != "" {
+				line += " trunks=" + n.Trunks
+			}
+			line += " firewall=" + onOff(n.Firewall)
+			if n.Rate != "" {
+				line += " rate=" + n.Rate + "MB/s"
+			}
+			if n.MTU > 0 {
+				line += fmt.Sprintf(" mtu=%d", n.MTU)
+			}
+			if n.Queues > 0 {
+				line += fmt.Sprintf(" queues=%d", n.Queues)
+			}
+			if n.LinkDown {
+				line += " link=down"
+			}
+			p("%s", line)
+		}
+	}
+	if st.ConfigError != "" {
+		p("Config:\tnot read: %s", st.ConfigError)
+	}
+	if vm.network == nil {
+		return
+	}
+	switch {
+	case len(st.IPAddresses) > 0 && st.IPAddressesFrom == guestnet.FromConfig:
+		p("IP Addresses:\t%s (from the config: the guest agent gave none)", strings.Join(st.IPAddresses, ", "))
+	case len(st.IPAddresses) > 0:
+		p("IP Addresses:\t%s", strings.Join(st.IPAddresses, ", "))
+	default:
+		p("IP Addresses:\t%s", guestnet.Cell(nil, false, vm.network.err))
+	}
+	if st.IPAddressesError != "" {
+		p("  Reason:\t%s", st.IPAddressesError)
+	}
+	if len(st.Interfaces) > 0 {
+		p("Guest Interfaces:\t")
+		for _, ifc := range st.Interfaces {
+			p("  %s:\t%s %s", ifc.Name, ifc.MACAddress, strings.Join(ifc.IPAddresses, " "))
+		}
 	}
 }

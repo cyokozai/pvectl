@@ -214,7 +214,7 @@ func TestLifecycleIgnoresSameNamedLinuxContainer(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("get", func(t *testing.T) {
-		obj, err := h.Get(ctx, sameNameFake(), "web-server")
+		obj, err := h.Get(ctx, sameNameFake(), "web-server", resource.ReadOptions{})
 		if err != nil {
 			t.Fatalf("Get() error = %v", err)
 		}

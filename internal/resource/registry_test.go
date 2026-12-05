@@ -20,10 +20,12 @@ type stubHandler struct {
 func (s stubHandler) GVK() runtime.GVK              { return s.gvk }
 func (s stubHandler) Aliases() []string             { return s.aliases }
 func (s stubHandler) Columns(bool) []printer.Column { return nil }
-func (s stubHandler) Get(context.Context, api.Client, string) (printer.Object, error) {
+func (s stubHandler) Get(context.Context, api.Client, string, ReadOptions) (printer.Object, error) {
 	return nil, nil
 }
-func (s stubHandler) List(context.Context, api.Client) ([]printer.Object, error) { return nil, nil }
+func (s stubHandler) List(context.Context, api.Client, ReadOptions) ([]printer.Object, error) {
+	return nil, nil
+}
 func (s stubHandler) Describe(context.Context, api.Client, string, io.Writer) error {
 	return nil
 }
