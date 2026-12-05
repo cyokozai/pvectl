@@ -23,6 +23,13 @@ type ReadOptions struct {
 	// guest, made in parallel, so the commands set it only for the
 	// outputs that show the result: -o wide, yaml and json (ADR-009 §4).
 	Detail bool
+	// RequireConfig is set by the outputs that print spec (yaml, json),
+	// which apply reads back. A guest whose config cannot be read then
+	// fails the call instead of falling back to a spec built from the
+	// cluster list, which would be wrong (maxcpu as cores, no disks or
+	// NICs) and would change the guest if applied. The tables leave it
+	// off: they show the reason in the row and go on.
+	RequireConfig bool
 	// Concurrency bounds the parallel per-guest reads. Zero means
 	// DefaultConcurrency.
 	Concurrency int

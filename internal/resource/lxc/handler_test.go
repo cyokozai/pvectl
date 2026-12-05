@@ -87,6 +87,12 @@ func TestListTableReadsNoConfig(t *testing.T) {
 	if ct := detailed[0].(*LinuxContainer); ct.configErr == nil || !strings.Contains(ct.configErr.Error(), "config read") {
 		t.Errorf("configErr = %v, want the config read failure", ct.configErr)
 	}
+	// The yaml/json form must not print a spec built from the list row:
+	// the failure is the call's (as it was before Detail existed).
+	if _, err := h.List(context.Background(), f, resource.ReadOptions{Detail: true, RequireConfig: true}); err == nil ||
+		!strings.Contains(err.Error(), "config read") || !strings.Contains(err.Error(), "web-01") {
+		t.Errorf("RequireConfig list error = %v, want the config read failure naming web-01", err)
+	}
 }
 
 // TestListYAMLRoundTrips is the unnamed `get ct -o yaml`: each document

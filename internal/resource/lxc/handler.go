@@ -2,6 +2,7 @@ package lxc
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"sort"
@@ -161,6 +162,18 @@ func (h *Handler) List(ctx context.Context, c api.Client, opts resource.ReadOpti
 		resource.ForEach(ctx, len(summaries), opts.Concurrency, func(ctx context.Context, i int) {
 			cts[i] = readDetail(ctx, c, summaries[i])
 		})
+		if opts.RequireConfig {
+			var errs []error
+			for _, obj := range cts {
+				if obj.configErr != nil {
+					errs = append(errs, fmt.Errorf("linuxcontainer %q (vmid %d): config not read, so its spec cannot be printed: %w",
+						obj.Metadata.Name, obj.Status.VMID, obj.configErr))
+				}
+			}
+			if err := errors.Join(errs...); err != nil {
+				return nil, err
+			}
+		}
 	} else {
 		for i, g := range summaries {
 			cts[i] = newLinuxContainerFromSummary(g)
