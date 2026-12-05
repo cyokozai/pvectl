@@ -22,14 +22,28 @@ func agentSkipReason(state string, cfg map[string]any) error {
 	return nil
 }
 
-// agentEnabled reads the qemu "agent" config value: a plain 1, or a
-// property string whose first item, or enabled=, is 1.
+// agentEnabled reads the qemu "agent" property, "[enabled=]<boolean>
+// [,fstrim_cloned_disks=...][,type=...]". enabled is the default key,
+// so a first item without "=" is its value; it defaults to off.
 func agentEnabled(v any) bool {
-	value := fmt.Sprintf("%v", v)
-	for i, part := range strings.Split(value, ",") {
-		if (i == 0 && part == "1") || part == "enabled=1" {
-			return true
+	for i, part := range strings.Split(fmt.Sprintf("%v", v), ",") {
+		key, value, ok := strings.Cut(part, "=")
+		switch {
+		case !ok && i == 0:
+			return pveTrue(key)
+		case ok && key == "enabled":
+			return pveTrue(value)
 		}
+	}
+	return false
+}
+
+// pveTrue reads a Proxmox VE boolean: 1, on, yes or true, in any case
+// (PVE::JSONSchema accepts those, and 0/off/no/false for false).
+func pveTrue(s string) bool {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "1", "on", "yes", "true":
+		return true
 	}
 	return false
 }

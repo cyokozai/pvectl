@@ -1284,13 +1284,28 @@ func writeForbidden(w http.ResponseWriter) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"data": nil})
 }
 
-// agentEnabled reads the qemu "agent" config value: "1", or a property
-// string whose first item or enabled= is 1.
+// agentEnabled reads the qemu "agent" property the way qemu-server
+// does: "[enabled=]<boolean>[,...]", enabled defaulting to off, and a
+// boolean being 1|on|yes|true in any case.
 func agentEnabled(config map[string]any) bool {
-	value := fmt.Sprintf("%v", config["agent"])
-	for i, part := range strings.Split(value, ",") {
-		if (i == 0 && part == "1") || part == "enabled=1" {
+	truthy := func(s string) bool {
+		switch strings.ToLower(s) {
+		case "1", "on", "yes", "true":
 			return true
+		}
+		return false
+	}
+	value, ok := config["agent"]
+	if !ok {
+		return false
+	}
+	for i, part := range strings.Split(fmt.Sprintf("%v", value), ",") {
+		key, v, hasValue := strings.Cut(part, "=")
+		switch {
+		case !hasValue && i == 0:
+			return truthy(key)
+		case hasValue && key == "enabled":
+			return truthy(v)
 		}
 	}
 	return false
