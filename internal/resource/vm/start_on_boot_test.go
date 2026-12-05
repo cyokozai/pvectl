@@ -32,7 +32,7 @@ func TestExportStoppedOnbootGuestRoundTrips(t *testing.T) {
 				f.Configs[100]["onboot"] = onboot
 			}
 
-			obj, err := NewHandler().Get(context.Background(), f, "web-server")
+			obj, err := NewHandler().Get(context.Background(), f, "web-server", resource.ReadOptions{})
 			if err != nil {
 				t.Fatalf("Get() error = %v", err)
 			}

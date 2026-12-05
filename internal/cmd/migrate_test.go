@@ -88,10 +88,10 @@ func (containerHandler) Aliases() []string {
 	return []string{"lxc", "ct", "linuxcontainer", "linuxcontainers"}
 }
 func (containerHandler) Columns(bool) []printer.Column { return nil }
-func (containerHandler) Get(context.Context, api.Client, string) (printer.Object, error) {
+func (containerHandler) Get(context.Context, api.Client, string, resource.ReadOptions) (printer.Object, error) {
 	return nil, nil
 }
-func (containerHandler) List(context.Context, api.Client) ([]printer.Object, error) {
+func (containerHandler) List(context.Context, api.Client, resource.ReadOptions) ([]printer.Object, error) {
 	return nil, nil
 }
 func (containerHandler) Describe(context.Context, api.Client, string, io.Writer) error { return nil }

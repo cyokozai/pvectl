@@ -225,6 +225,76 @@ cat vm.yaml | pvectl apply -f -
 pvectl delete -f vm.yaml
 ```
 
+### What `get` reads, per output format
+
+| Output | Reads | Calls |
+|---|---|---|
+| table (default), `-o name` | the cluster resource list | 1 |
+| `-o wide`, `-o yaml`, `-o json` | the list, then each guest's config, and the addresses of each running guest | 1 + up to 2 per guest |
+
+The per-guest reads run in parallel, at most 8 at a time, and the rows keep
+VMID order. A VM's addresses come from the QEMU guest agent, which is asked
+only when the VM runs and its config enables the agent; a container's come
+from `GET /nodes/{node}/lxc/{vmid}/interfaces`, which needs no agent. The
+agent is asked once, never retried, and given up on after 6 seconds, so one
+silent guest costs its own row, not the command.
+
+```console
+$ pvectl get vm
+NAME              VMID   NODE   STATUS    vCPUS   MEMORY
+web               120    pve1   running   4       2048Mi
+
+$ pvectl get vm -o wide
+NAME   VMID   NODE   STATUS    vCPUS   MEMORY   UPTIME   CPU%   MEM-USED   DISK     NETIN   NETOUT   HA        LOCK   POOL   IP                MODEL          MAC                                   BRIDGE        VLAN   FW       TAGS
+web    120    pve1   running   4       2048Mi   1h0m     12%    1.0Gi      32.0Gi   3.0Gi   512Mi    started   -      -      192.0.2.10 (+2)   virtio,e1000   BC:24:11:00:00:01,BC:24:11:00:00:02   vmbr0,vmbr1   30,-   on,off
+off    122    pve2   stopped   4       4096Mi   -        -      -          16.0Gi   -       -        -         -      lab    <stopped>         virtio         BC:24:11:00:00:04                     vmbr0         -      off
+```
+
+- `vCPUS` is the number of virtual CPUs the cluster counts: sockets × cores,
+  or `vcpus` when it is set.
+- With several NICs, `MODEL` to `FW` list one value per NIC in `net0`, `net1`,
+  … order; `-` marks a NIC without that value (no VLAN tag, for example).
+- `IP` shows the first address (IPv4 first; loopback and link-local left out)
+  and `(+N)` for the rest. A trailing `*` means the agent gave nothing and the
+  address is the static one in the config (`ipconfigN` for a VM, `ip=` of
+  `netN` for a container). When there is no address, the cell says why:
+  `<stopped>`, `<no agent>` (agent not enabled in the VM config),
+  `<agent not running>`, `<timeout>`, `<forbidden>` (the token lacks
+  `VM.GuestAgent.Audit`, or `VM.Monitor` on older versions), or `<error>`. `describe` and `-v 2` give the full
+  reason.
+
+`-o yaml` and `-o json` carry the same values unabridged under `status`:
+`memoryUsedBytes`, `diskBytes`, `netInBytes`, `ha`, `lock`, `pool`, …,
+`networks` (every NIC with `macAddress`, `bridge`, `vlan`, `firewall`, `rate`,
+`linkDown`, …), `interfaces` (what the guest reports), `ipAddresses`, and
+`ipAddressesFrom` / `ipAddressesError`. `status` is observed, not declared:
+`apply` ignores it, so the output still applies back as `unchanged`.
+
+```yaml
+status:
+    vmid: 200
+    node: pve1
+    state: running
+    vcpus: 2
+    maxMemBytes: 1073741824
+    memoryUsedBytes: 314572800
+    networks:
+        - name: net0
+          model: virtio
+          macAddress: BC:24:11:00:00:20
+          bridge: vmbr0
+          vlan: 42
+          firewall: false
+    interfaces:
+        - name: eth0
+          macAddress: bc:24:11:00:00:20
+          ipAddresses:
+            - 192.0.2.20/24
+    ipAddresses:
+        - 192.0.2.20
+    ipAddressesFrom: guest
+```
+
 ## 5. Imperative verbs
 
 `start`, `stop`, `exec`, and `migrate` are one-off operations. They leave no

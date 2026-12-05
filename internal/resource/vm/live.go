@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/cyokozai/pvectl/internal/api"
+	"github.com/cyokozai/pvectl/internal/resource/guestnet"
 	"github.com/cyokozai/pvectl/internal/runtime"
 )
 
@@ -40,23 +41,83 @@ func newVMFromConfig(g api.GuestSummary, cfg map[string]any) *VM {
 	if name == "" {
 		name = g.Name
 	}
+	status := statusFromSummary(g)
+	status.Networks = networksFromConfig(cfg)
 	return &VM{
 		TypeMeta: runtime.TypeMeta{APIVersion: APIVersion, Kind: KindName},
 		Metadata: runtime.ObjectMeta{Name: name},
 		Spec:     spec,
-		Status:   statusFromSummary(g),
+		Status:   status,
 	}
 }
 
 func statusFromSummary(g api.GuestSummary) *Status {
 	return &Status{
-		VMID:   g.VMID,
-		Node:   g.Node,
-		State:  g.Status,
-		Uptime: g.Uptime,
-		CPU:    g.CPU,
-		MaxMem: g.MaxMem,
+		VMID:       g.VMID,
+		Node:       g.Node,
+		State:      g.Status,
+		Uptime:     g.Uptime,
+		CPU:        g.CPU,
+		VCPUs:      g.MaxCPU,
+		MaxMem:     g.MaxMem,
+		MemoryUsed: g.Mem,
+		Disk:       g.Disk,
+		MaxDisk:    g.MaxDisk,
+		DiskRead:   g.DiskRead,
+		DiskWrite:  g.DiskWrite,
+		NetIn:      g.NetIn,
+		NetOut:     g.NetOut,
+		HA:         g.HAState,
+		Lock:       g.Lock,
+		Pool:       g.Pool,
+		Template:   g.Template,
 	}
+}
+
+// networksFromConfig lists every NIC of the config in netN order, with
+// what the hypervisor knows about it.
+func networksFromConfig(cfg map[string]any) []NetworkStatus {
+	var nets []NetworkStatus
+	for key, raw := range cfg {
+		value, ok := raw.(string)
+		if !ok || !rxNetKey.MatchString(key) {
+			continue
+		}
+		n := parseNetValue(value)
+		ns := NetworkStatus{
+			Name:       key,
+			Model:      n.Model,
+			MACAddress: n.MAC,
+			Bridge:     n.Opts["bridge"],
+			Trunks:     n.Opts["trunks"],
+			Firewall:   n.Opts["firewall"] == "1",
+			Rate:       n.Opts["rate"],
+			LinkDown:   n.Opts["link_down"] == "1",
+		}
+		ns.VLAN, _ = strconv.Atoi(n.Opts["tag"])
+		ns.MTU, _ = strconv.Atoi(n.Opts["mtu"])
+		ns.Queues, _ = strconv.Atoi(n.Opts["queues"])
+		nets = append(nets, ns)
+	}
+	sort.Slice(nets, func(i, j int) bool { return netIndex(nets[i].Name) < netIndex(nets[j].Name) })
+	return nets
+}
+
+// netIndex orders net10 after net9.
+func netIndex(key string) int {
+	n, _ := strconv.Atoi(strings.TrimPrefix(key, "net"))
+	return n
+}
+
+// staticAddresses are the static addresses of every ipconfigN, in
+// order: what cloud-init was asked to set, used when the agent gives
+// nothing (ADR-009 §4).
+func staticAddresses(cfg map[string]any) []string {
+	var out []string
+	for i := 0; i < 32; i++ {
+		out = append(out, guestnet.StaticAddresses(cfgString(cfg, fmt.Sprintf("ipconfig%d", i)))...)
+	}
+	return out
 }
 
 // specFromConfig reverse-converts a raw Proxmox config into the

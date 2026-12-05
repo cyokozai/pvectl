@@ -140,7 +140,10 @@ func TestFindGuest(t *testing.T) {
 
 	t.Run("ambiguous name", func(t *testing.T) {
 		s.AddGuest(pvefake.Guest{VMID: 200, Name: "web-server", Node: "pve2"})
-		_, err := c.FindGuest(ctx, "web-server")
+		// A fresh client, as the next command would have: one client
+		// keeps the cluster list it read (#95), so it cannot see a guest
+		// added behind its back.
+		_, err := newTestClient(t, s).FindGuest(ctx, "web-server")
 		if !errors.Is(err, ErrAmbiguousName) {
 			t.Fatalf("FindGuest(dup) error = %v, want ErrAmbiguousName", err)
 		}
