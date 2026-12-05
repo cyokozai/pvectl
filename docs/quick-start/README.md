@@ -260,7 +260,7 @@ off    122    pve2   stopped   4       4096Mi   -        -      -          16.0G
   `netN` for a container). When there is no address, the cell says why:
   `<stopped>`, `<no agent>` (agent not enabled in the VM config),
   `<agent not running>`, `<timeout>`, `<forbidden>` (the token lacks
-  `VM.GuestAgent.Audit`), or `<error>`. `describe` and `-v 2` give the full
+  `VM.GuestAgent.Audit`, or `VM.Monitor` on older versions), or `<error>`. `describe` and `-v 2` give the full
   reason.
 
 `-o yaml` and `-o json` carry the same values unabridged under `status`:

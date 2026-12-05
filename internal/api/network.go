@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -84,7 +85,7 @@ func interfacesError(ref *GuestRef, what string, err error) error {
 	lower := strings.ToLower(msg)
 	switch {
 	case isForbidden(err):
-		return fmt.Errorf("%w: %s on guest %d (the token or user needs VM.GuestAgent.Audit for a VM, VM.Audit for a container): %w",
+		return fmt.Errorf("%w: %s on guest %d (the token or user needs VM.GuestAgent.Audit for a VM, VM.Monitor on older Proxmox VE versions, and VM.Audit for a container): %w",
 			ErrForbidden, what, ref.VMID, err)
 	case strings.Contains(lower, "no qemu guest agent configured"):
 		return fmt.Errorf("%w on vm %d: set agent=1 in the VM config (%s: %w)", ErrGuestAgentNotConfigured, ref.VMID, what, err)
@@ -98,9 +99,11 @@ func interfacesError(ref *GuestRef, what string, err error) error {
 	}
 }
 
-// isForbidden reports an HTTP 403. Proxmox VE sends it with a JSON
-// body that carries no message, which the SDK turns into an ApiError
-// with Code "403"; a non-JSON 403 arrives as the bare status line.
+// isForbidden reports an HTTP 403. With a JSON body the SDK returns an
+// ApiError with Code "403". Without one it returns the bare status
+// line, which Proxmox VE words "403 Permission check failed (...)", so
+// a message that starts with "403 ", or carries it after a wrapper's
+// ": ", counts as well.
 func isForbidden(err error) bool {
 	var apiErr *proxmox.ApiError
 	if errors.As(err, &apiErr) && apiErr.Code == "403" {
@@ -110,8 +113,12 @@ func isForbidden(err error) bool {
 	if errors.As(err, &apiVal) && apiVal.Code == "403" {
 		return true
 	}
-	return strings.Contains(err.Error(), "403 Forbidden")
+	return rxStatus403.MatchString(err.Error())
 }
+
+// rxStatus403 finds a "403 " status line, alone or inside a wrapped
+// message.
+var rxStatus403 = regexp.MustCompile(`(^|: )403 `)
 
 // parseAgentInterfaces reads the guest agent's network-get-interfaces
 // result: [{name, hardware-address, ip-addresses: [{ip-address,

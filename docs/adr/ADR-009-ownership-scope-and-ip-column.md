@@ -142,7 +142,7 @@ pvectl 側の約束は「呼ぶ側がこれらを組める材料を揃える」�
 §4-3 の「どちらも無ければ空欄」を改める。issue #97 で利用者が次のとおり決めた。
 
 - **IP が取れないときは、原因を短いメッセージでセルに出す**。空欄では「agent が無い」「止まっている」「応答しない」「権限が無い」の区別が付かず、§4 の「IP が出ないのは不具合ではなく agent 未導入である」という説明を利用者に毎回させることになるため
-  - セルの値: `<stopped>`（ゲストが止まっている）、`<no agent>`（VM の config で agent が無効）、`<agent not running>`（agent が応答しない）、`<timeout>`（6 秒以内に答えが無い）、`<forbidden>`（HTTP 403。VM は `VM.GuestAgent.Audit`、コンテナは `VM.Audit` が要る）、`<error>`（それ以外）
+  - セルの値: `<stopped>`（ゲストが止まっている）、`<no agent>`（VM の config で agent が無効）、`<agent not running>`（agent が応答しない）、`<timeout>`（6 秒以内に答えが無い）、`<forbidden>`（HTTP 403。VM は `VM.GuestAgent.Audit`（古い版では `VM.Monitor`）、コンテナは `VM.Audit` が要る）、`<error>`（それ以外）
   - 詳しい理由は `describe` と `-v 2` に出す
 - §4-2 の `ipconfig0` で補う段は残し、全 `ipconfigN`（コンテナは `netN` の `ip=`）に広げる。補った値には `*` を付け、`status.ipAddressesFrom: config` とする。補うのはゲストが動いているときだけ（止まっている VM の「使うはずのアドレス」は推測なので出さない）
 - `-o wide` には、ハイパーバイザー側で分かる外部の情報（使用量・HA・lock・pool、NIC の model・MAC・bridge・VLAN・firewall）を出す。ゲスト OS の中の情報（agent から取れる OS 名・ホスト名・ファイルシステムなど）は出さない。例外は agent 経由の IP

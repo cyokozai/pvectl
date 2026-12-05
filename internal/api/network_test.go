@@ -3,6 +3,8 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -176,5 +178,38 @@ func TestGuestInterfacesDoesNotRetry(t *testing.T) {
 	}
 	if elapsed := time.Since(start); elapsed > 3*time.Second {
 		t.Fatalf("took %s; a retry with sleeps happened", elapsed)
+	}
+}
+
+// Proxmox VE refuses with "403 Permission check failed (...)" as its
+// status line. Without a JSON body the SDK hands over exactly that line,
+// so it has to count as forbidden too.
+func TestIsForbiddenReadsTheStatusLine(t *testing.T) {
+	cases := map[string]bool{
+		"403 Permission check failed (/vms/120, VM.GuestAgent.Audit)": true,
+		"403 Forbidden":             true,
+		"500 Internal Server Error": false,
+		"VM 120 is not running":     false,
+		"agent answered 4030 bytes": false,
+	}
+	for msg, want := range cases {
+		err := fmt.Errorf("GET /nodes/pve1/qemu/120/agent/network-get-interfaces: %w", errors.New(msg))
+		if got := isForbidden(err); got != want {
+			t.Errorf("isForbidden(%q) = %t, want %t", msg, got, want)
+		}
+	}
+}
+
+// The privilege was renamed between Proxmox VE versions, so the hint
+// names both.
+func TestForbiddenHintNamesBothPrivileges(t *testing.T) {
+	err := interfacesError(vm120, "agent network-get-interfaces", errors.New("403 Permission check failed"))
+	if !errors.Is(err, ErrForbidden) {
+		t.Fatalf("error = %v, want ErrForbidden", err)
+	}
+	for _, want := range []string{"VM.GuestAgent.Audit", "VM.Monitor"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("hint lacks %s: %v", want, err)
+		}
 	}
 }

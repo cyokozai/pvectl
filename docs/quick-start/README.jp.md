@@ -254,7 +254,7 @@ off    122    pve2   stopped   4       4096Mi   -        -      -          16.0G
   末尾の `*` は、エージェントから何も得られず、config の静的な値（VM は `ipconfigN`、
   コンテナは `netN` の `ip=`）で補ったことを示す。アドレスが無いときは理由を出す:
   `<stopped>`、`<no agent>`（VM の config でエージェントが無効）、`<agent not running>`、
-  `<timeout>`、`<forbidden>`（トークンに `VM.GuestAgent.Audit` が無い）、`<error>`。
+  `<timeout>`、`<forbidden>`（トークンに `VM.GuestAgent.Audit`（古い版では `VM.Monitor`）が無い）、`<error>`。
   詳しい理由は `describe` と `-v 2` に出る
 
 `-o yaml` と `-o json` は、同じ値を省略せずに `status` の下に出す: `memoryUsedBytes`、
