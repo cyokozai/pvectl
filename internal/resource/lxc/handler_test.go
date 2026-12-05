@@ -40,7 +40,7 @@ func TestHandlerIdentity(t *testing.T) {
 	for _, c := range h.Columns(true) {
 		names = append(names, c.Name)
 	}
-	if got := strings.Join(names, ","); got != "NAME,VMID,NODE,STATUS,CORES,MEMORY,UPTIME,TAGS" {
+	if got := strings.Join(names, ","); got != "NAME,VMID,NODE,STATUS,vCPUS,MEMORY,UPTIME,CPU%,MEM-USED,DISK,NETIN,NETOUT,HA,LOCK,POOL,IP,MAC,BRIDGE,VLAN,FW,TAGS" {
 		t.Errorf("wide columns = %s", got)
 	}
 }

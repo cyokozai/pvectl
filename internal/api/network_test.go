@@ -44,6 +44,39 @@ func agentVM(mod func(g *pvefake.Guest)) pvefake.Guest {
 
 var vm120 = &GuestRef{VMID: 120, Node: "pve1", Type: "qemu"}
 
+// The cluster list already carries the observed load; it used to be
+// dropped here (#97).
+func TestListGuestsCarriesUsage(t *testing.T) {
+	s := newTestServer(t)
+	s.AddGuest(agentVM(func(g *pvefake.Guest) {
+		g.Pool = "lab"
+		g.Config["template"] = "1"
+		g.Usage = pvefake.Usage{CPU: 0.25, Mem: 300 << 20, Disk: 1 << 30, MaxDisk: 8 << 30,
+			NetIn: 1000, NetOut: 2000, DiskRead: 3000, DiskWrite: 4000, HAState: "started", Lock: "backup"}
+	}))
+	guests, err := newTestClient(t, s).ListGuests(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got *GuestSummary
+	for i := range guests {
+		if guests[i].VMID == 120 {
+			got = &guests[i]
+		}
+	}
+	want := GuestSummary{
+		VMID: 120, Name: "agent-vm", Node: "pve1", Type: "qemu", Status: "running", Pool: "lab",
+		CPU: 0.25, MaxCPU: 1, Mem: 300 << 20, Uptime: 3600,
+		Disk: 1 << 30, MaxDisk: 8 << 30, NetIn: 1000, NetOut: 2000, DiskRead: 3000, DiskWrite: 4000,
+		HAState: "started", Lock: "backup", Template: true,
+	}
+	if got == nil || got.HAState != want.HAState || got.Lock != want.Lock || !got.Template ||
+		got.Disk != want.Disk || got.MaxDisk != want.MaxDisk || got.NetIn != want.NetIn || got.NetOut != want.NetOut ||
+		got.DiskRead != want.DiskRead || got.DiskWrite != want.DiskWrite || got.Mem != want.Mem || got.Pool != want.Pool {
+		t.Fatalf("summary = %+v\nwant      %+v", got, want)
+	}
+}
+
 func TestGuestInterfacesFromAgent(t *testing.T) {
 	s := newTestServer(t)
 	s.AddGuest(agentVM(nil))

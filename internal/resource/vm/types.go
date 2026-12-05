@@ -4,6 +4,7 @@
 package vm
 
 import (
+	"github.com/cyokozai/pvectl/internal/resource/guestnet"
 	"github.com/cyokozai/pvectl/internal/runtime"
 )
 
@@ -132,14 +133,66 @@ type CloudInit struct {
 	resolvedPassword string
 }
 
-// Status is the live state reported under a VM object.
+// Status is the live state reported under a VM object. It is observed,
+// never declared: apply ignores it (ADR-006 §8), so it can carry what
+// the -o wide table shows, in full and as structure. The usage values
+// come from the cluster list; networks from the config; interfaces and
+// ipAddresses from the guest agent, which is only asked for -o wide,
+// yaml and json (ADR-009 §4).
 type Status struct {
 	VMID   int     `yaml:"vmid" json:"vmid"`
 	Node   string  `yaml:"node" json:"node"`
 	State  string  `yaml:"state" json:"state"`
 	Uptime int64   `yaml:"uptime,omitempty" json:"uptime,omitempty"`
 	CPU    float64 `yaml:"cpu,omitempty" json:"cpu,omitempty"`
-	MaxMem uint64  `yaml:"maxMemBytes,omitempty" json:"maxMemBytes,omitempty"`
+	// VCPUs is what the cluster counts: sockets x cores, or vcpus.
+	VCPUs  int    `yaml:"vcpus,omitempty" json:"vcpus,omitempty"`
+	MaxMem uint64 `yaml:"maxMemBytes,omitempty" json:"maxMemBytes,omitempty"`
+
+	MemoryUsed uint64 `yaml:"memoryUsedBytes,omitempty" json:"memoryUsedBytes,omitempty"`
+	Disk       uint64 `yaml:"diskBytes,omitempty" json:"diskBytes,omitempty"`
+	MaxDisk    uint64 `yaml:"maxDiskBytes,omitempty" json:"maxDiskBytes,omitempty"`
+	DiskRead   uint64 `yaml:"diskReadBytes,omitempty" json:"diskReadBytes,omitempty"`
+	DiskWrite  uint64 `yaml:"diskWriteBytes,omitempty" json:"diskWriteBytes,omitempty"`
+	NetIn      uint64 `yaml:"netInBytes,omitempty" json:"netInBytes,omitempty"`
+	NetOut     uint64 `yaml:"netOutBytes,omitempty" json:"netOutBytes,omitempty"`
+	HA         string `yaml:"ha,omitempty" json:"ha,omitempty"`
+	Lock       string `yaml:"lock,omitempty" json:"lock,omitempty"`
+	Pool       string `yaml:"pool,omitempty" json:"pool,omitempty"`
+	Template   bool   `yaml:"template,omitempty" json:"template,omitempty"`
+
+	// Networks is every NIC in the config, in netN order.
+	Networks []NetworkStatus `yaml:"networks,omitempty" json:"networks,omitempty"`
+	// ConfigError says why a detailed read could not read the config.
+	ConfigError string `yaml:"configError,omitempty" json:"configError,omitempty"`
+
+	// Interfaces is what the guest agent reports, loopback left out.
+	Interfaces []guestnet.Interface `yaml:"interfaces,omitempty" json:"interfaces,omitempty"`
+	// IPAddresses are the addresses the VM can be reached at: IPv4
+	// first, loopback and link-local left out (ADR-009 §4).
+	IPAddresses []string `yaml:"ipAddresses,omitempty" json:"ipAddresses,omitempty"`
+	// IPAddressesFrom is guest (the agent answered) or config (it did
+	// not, and these are the static ipconfigN addresses).
+	IPAddressesFrom string `yaml:"ipAddressesFrom,omitempty" json:"ipAddressesFrom,omitempty"`
+	// IPAddressesError says why the agent gave no addresses.
+	IPAddressesError string `yaml:"ipAddressesError,omitempty" json:"ipAddressesError,omitempty"`
+}
+
+// NetworkStatus is one NIC as the config describes it: the parts the
+// hypervisor sets, which the manifest's spec.networks does not all model.
+type NetworkStatus struct {
+	Name       string `yaml:"name" json:"name"`
+	Model      string `yaml:"model,omitempty" json:"model,omitempty"`
+	MACAddress string `yaml:"macAddress,omitempty" json:"macAddress,omitempty"`
+	Bridge     string `yaml:"bridge,omitempty" json:"bridge,omitempty"`
+	VLAN       int    `yaml:"vlan,omitempty" json:"vlan,omitempty"`
+	Trunks     string `yaml:"trunks,omitempty" json:"trunks,omitempty"`
+	Firewall   bool   `yaml:"firewall" json:"firewall"`
+	// Rate is the bandwidth limit in MB/s, as the config writes it.
+	Rate     string `yaml:"rate,omitempty" json:"rate,omitempty"`
+	LinkDown bool   `yaml:"linkDown,omitempty" json:"linkDown,omitempty"`
+	MTU      int    `yaml:"mtu,omitempty" json:"mtu,omitempty"`
+	Queues   int    `yaml:"queues,omitempty" json:"queues,omitempty"`
 }
 
 // VM is the printable, manifest-shaped object returned by Get/List.

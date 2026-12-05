@@ -54,8 +54,11 @@ type Usage struct {
 	MaxDisk uint64  // bytes
 	NetIn   uint64  // bytes since start
 	NetOut  uint64  // bytes since start
-	HAState string  // hastate: started, stopped, ... ("" = not HA-managed)
-	Lock    string  // lock: backup, migrate, ...
+	// DiskRead and DiskWrite are bytes since start.
+	DiskRead  uint64
+	DiskWrite uint64
+	HAState   string // hastate: started, stopped, ... ("" = not HA-managed)
+	Lock      string // lock: backup, migrate, ...
 }
 
 // Interface is one network interface inside a guest.
@@ -425,6 +428,8 @@ func (s *Server) handleResources(w http.ResponseWriter, _ *http.Request) {
 		row["maxdisk"] = float64(g.Usage.MaxDisk)
 		row["netin"] = float64(g.Usage.NetIn)
 		row["netout"] = float64(g.Usage.NetOut)
+		row["diskread"] = float64(g.Usage.DiskRead)
+		row["diskwrite"] = float64(g.Usage.DiskWrite)
 		row["template"] = float64(configInt(g.Config, "template"))
 		if g.Usage.HAState != "" {
 			row["hastate"] = g.Usage.HAState

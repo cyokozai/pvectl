@@ -118,6 +118,16 @@ func (t *telmateClient) listGuests(ctx context.Context) ([]GuestSummary, error) 
 			Mem:    uint64(asFloat(row["mem"])),
 			MaxMem: uint64(asFloat(row["maxmem"])),
 			Uptime: int64(asFloat(row["uptime"])),
+
+			Disk:      uint64(asFloat(row["disk"])),
+			MaxDisk:   uint64(asFloat(row["maxdisk"])),
+			NetIn:     uint64(asFloat(row["netin"])),
+			NetOut:    uint64(asFloat(row["netout"])),
+			DiskRead:  uint64(asFloat(row["diskread"])),
+			DiskWrite: uint64(asFloat(row["diskwrite"])),
+			HAState:   asString(row["hastate"]),
+			Lock:      asString(row["lock"]),
+			Template:  asBool(row["template"]),
 		})
 	}
 	return guests, nil

@@ -44,6 +44,20 @@ type GuestSummary struct {
 	Mem    uint64
 	MaxMem uint64
 	Uptime int64
+
+	// Observed by the node, carried by the same list (#97). Byte
+	// counters, the I/O ones since the guest started.
+	Disk      uint64
+	MaxDisk   uint64
+	NetIn     uint64
+	NetOut    uint64
+	DiskRead  uint64
+	DiskWrite uint64
+	// HAState is the HA manager's state ("" when not HA-managed).
+	HAState string
+	// Lock is the guest's config lock (backup, migrate, ...), if any.
+	Lock     string
+	Template bool
 }
 
 // StorageVolume is one row of /nodes/{node}/storage/{storage}/content.

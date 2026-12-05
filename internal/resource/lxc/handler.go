@@ -11,6 +11,7 @@ import (
 	"github.com/cyokozai/pvectl/internal/api"
 	"github.com/cyokozai/pvectl/internal/printer"
 	"github.com/cyokozai/pvectl/internal/resource"
+	"github.com/cyokozai/pvectl/internal/resource/guestnet"
 	"github.com/cyokozai/pvectl/internal/runtime"
 	"github.com/cyokozai/pvectl/internal/verbose"
 )
@@ -40,21 +41,101 @@ func (h *Handler) Aliases() []string {
 	return []string{"lxc", "ct", "linuxcontainer", "linuxcontainers"}
 }
 
-// Columns implements resource.Handler. Every column reads what the
-// cluster resource list already carries, so the table never needs a
-// per-container config read.
+// Columns implements resource.Handler. The default columns read the
+// cluster list only; the wide ones add the observed usage from the same
+// list, the NICs from the config, and the addresses read from the
+// running container (#97). Several NICs show as comma lists in netN
+// order; status in -o yaml carries the same values unabridged.
 func (h *Handler) Columns(bool) []printer.Column {
 	ct := func(o printer.Object) *LinuxContainer { return o.(*LinuxContainer) }
+	running := func(o printer.Object) bool { return ct(o).Status.State == "running" }
+	usage := func(f func(*Status) uint64) func(printer.Object) string {
+		return func(o printer.Object) string {
+			if !running(o) {
+				return "-"
+			}
+			return guestnet.Bytes(f(ct(o).Status))
+		}
+	}
 	return []printer.Column{
 		{Name: "NAME", Extract: func(o printer.Object) string { return ct(o).Metadata.Name }},
 		{Name: "VMID", Extract: func(o printer.Object) string { return fmt.Sprintf("%d", ct(o).Status.VMID) }},
 		{Name: "NODE", Extract: func(o printer.Object) string { return ct(o).Status.Node }},
 		{Name: "STATUS", Extract: func(o printer.Object) string { return ct(o).Status.State }},
-		{Name: "CORES", Extract: func(o printer.Object) string { return fmt.Sprintf("%d", ct(o).Spec.Resources.Cores) }},
-		{Name: "MEMORY", Extract: func(o printer.Object) string { return fmt.Sprintf("%dMi", ct(o).Spec.Resources.Memory) }},
+		{Name: "vCPUS", Extract: func(o printer.Object) string { return fmt.Sprintf("%d", ct(o).Status.VCPUs) }},
+		{Name: "MEMORY", Extract: func(o printer.Object) string { return fmt.Sprintf("%dMi", ct(o).Status.MaxMem>>20) }},
 		{Name: "UPTIME", WideOnly: true, Extract: func(o printer.Object) string { return formatUptime(ct(o).Status.Uptime) }},
+		{Name: "CPU%", WideOnly: true, Extract: func(o printer.Object) string {
+			if !running(o) {
+				return "-"
+			}
+			return fmt.Sprintf("%.0f%%", ct(o).Status.CPU*100)
+		}},
+		{Name: "MEM-USED", WideOnly: true, Extract: usage(func(s *Status) uint64 { return s.MemoryUsed })},
+		{Name: "DISK", WideOnly: true, Extract: func(o printer.Object) string { return diskCell(ct(o).Status) }},
+		{Name: "NETIN", WideOnly: true, Extract: usage(func(s *Status) uint64 { return s.NetIn })},
+		{Name: "NETOUT", WideOnly: true, Extract: usage(func(s *Status) uint64 { return s.NetOut })},
+		{Name: "HA", WideOnly: true, Extract: func(o printer.Object) string { return guestnet.OrDash(ct(o).Status.HA) }},
+		{Name: "LOCK", WideOnly: true, Extract: func(o printer.Object) string { return guestnet.OrDash(ct(o).Status.Lock) }},
+		{Name: "POOL", WideOnly: true, Extract: func(o printer.Object) string { return guestnet.OrDash(ct(o).Status.Pool) }},
+		{Name: "IP", WideOnly: true, Extract: func(o printer.Object) string { return ct(o).ipCell() }},
+		{Name: "MAC", WideOnly: true, Extract: ctNICs(func(n NetworkStatus) string { return n.MACAddress })},
+		{Name: "BRIDGE", WideOnly: true, Extract: ctNICs(func(n NetworkStatus) string { return n.Bridge })},
+		{Name: "VLAN", WideOnly: true, Extract: ctNICs(func(n NetworkStatus) string {
+			if n.VLAN <= 0 {
+				return ""
+			}
+			return fmt.Sprintf("%d", n.VLAN)
+		})},
+		{Name: "FW", WideOnly: true, Extract: ctNICs(func(n NetworkStatus) string { return onOff(n.Firewall) })},
 		{Name: "TAGS", WideOnly: true, Extract: func(o printer.Object) string { return strings.Join(ct(o).Spec.Tags, ",") }},
 	}
+}
+
+// ctNICs renders one NIC property per NIC, joined in netN order. A
+// failed config read shows its reason instead.
+func ctNICs(field func(NetworkStatus) string) func(printer.Object) string {
+	return func(o printer.Object) string {
+		c := o.(*LinuxContainer)
+		if c.configErr != nil {
+			return guestnet.Reason(c.configErr)
+		}
+		values := make([]string, len(c.Status.Networks))
+		for i, n := range c.Status.Networks {
+			values[i] = field(n)
+		}
+		return guestnet.Join(values)
+	}
+}
+
+// ipCell is the IP column: addresses, or why there are none.
+func (ct *LinuxContainer) ipCell() string {
+	switch {
+	case ct.configErr != nil:
+		return guestnet.Reason(ct.configErr)
+	case ct.network == nil:
+		return "-"
+	}
+	return guestnet.Cell(ct.Status.IPAddresses, ct.Status.IPAddressesFrom == guestnet.FromConfig, ct.network.err)
+}
+
+// diskCell shows used/size when the node reports the used part, which
+// it does for containers.
+func diskCell(s *Status) string {
+	if s.Disk > 0 {
+		return guestnet.Bytes(s.Disk) + "/" + guestnet.Bytes(s.MaxDisk)
+	}
+	if s.MaxDisk == 0 {
+		return "-"
+	}
+	return guestnet.Bytes(s.MaxDisk)
+}
+
+func onOff(b bool) string {
+	if b {
+		return "on"
+	}
+	return "off"
 }
 
 // List implements resource.Handler. Without opts.Detail the objects
@@ -107,7 +188,7 @@ func (h *Handler) Get(ctx context.Context, c api.Client, name string, opts resou
 	}
 	ct := newLinuxContainerFromConfig(*summary, cfg)
 	if opts.Detail {
-		ct.readNetwork(ctx, c, *summary)
+		ct.readNetwork(ctx, c, *summary, cfg)
 	}
 	return ct, nil
 }
@@ -164,6 +245,7 @@ func (h *Handler) Describe(ctx context.Context, c api.Client, name string, w io.
 		p("Cores:\t%d", s.Resources.Cores)
 	}
 	p("Memory:\t%d MB", s.Resources.Memory)
+	describeUsage(p, ct.Status)
 	if s.Resources.Swap != nil {
 		p("Swap:\t%d MB", *s.Resources.Swap)
 	}
@@ -179,22 +261,7 @@ func (h *Handler) Describe(ctx context.Context, c api.Client, name string, w io.
 			p("  %s:\t%s %s at %s", mp.Name, mp.Storage, mp.Size, mp.Path)
 		}
 	}
-	if len(s.Networks) > 0 {
-		p("Networks:\t")
-		for _, n := range s.Networks {
-			line := fmt.Sprintf("  %s:\t%s bridge=%s", n.Name, n.Interface, n.Bridge)
-			if n.IP != "" {
-				line += " ip=" + n.IP
-			}
-			if n.GW != "" {
-				line += " gw=" + n.GW
-			}
-			if n.Tag != nil && *n.Tag > 0 {
-				line += fmt.Sprintf(" vlan=%d", *n.Tag)
-			}
-			p("%s", line)
-		}
-	}
+	describeNetworks(p, ct)
 	if s.Nameserver != "" {
 		p("Nameserver:\t%s", s.Nameserver)
 	}
@@ -276,5 +343,97 @@ func formatUptime(seconds int64) string {
 		return fmt.Sprintf("%dm%ds", m, seconds%60)
 	default:
 		return fmt.Sprintf("%ds", seconds)
+	}
+}
+
+// describeUsage prints what the node observes about the container.
+func describeUsage(p func(string, ...any), st *Status) {
+	if st.State == "running" {
+		p("CPU Usage:\t%.0f%% of %d vCPUs", st.CPU*100, st.VCPUs)
+		p("Memory Used:\t%s of %s", guestnet.Bytes(st.MemoryUsed), guestnet.Bytes(st.MaxMem))
+		p("Network I/O:\tin %s, out %s", guestnet.Bytes(st.NetIn), guestnet.Bytes(st.NetOut))
+		p("Disk I/O:\tread %s, write %s", guestnet.Bytes(st.DiskRead), guestnet.Bytes(st.DiskWrite))
+	}
+	if st.MaxDisk > 0 {
+		p("Disk:\t%s", diskCell(st))
+	}
+	if st.HA != "" {
+		p("HA:\t%s", st.HA)
+	}
+	if st.Lock != "" {
+		p("Lock:\t%s", st.Lock)
+	}
+	if st.Pool != "" {
+		p("Pool:\t%s", st.Pool)
+	}
+	if st.Template {
+		p("Template:\ttrue")
+	}
+}
+
+// describeNetworks prints every NIC: the configured addressing from the
+// spec next to what the hypervisor holds (MAC, firewall, limits), then
+// the addresses read from the container, or the reason there are none.
+func describeNetworks(p func(string, ...any), ct *LinuxContainer) {
+	st := ct.Status
+	spec := map[string]Network{}
+	for _, n := range ct.Spec.Networks {
+		spec[n.Name] = n
+	}
+	if len(st.Networks) > 0 {
+		p("Networks:\t")
+		for _, n := range st.Networks {
+			line := fmt.Sprintf("  %s:\t%s", n.Name, n.Interface)
+			if n.MACAddress != "" {
+				line += " mac=" + n.MACAddress
+			}
+			line += " bridge=" + n.Bridge
+			if sn := spec[n.Name]; sn.IP != "" {
+				line += " ip=" + sn.IP
+				if sn.GW != "" {
+					line += " gw=" + sn.GW
+				}
+			}
+			if n.VLAN > 0 {
+				line += fmt.Sprintf(" vlan=%d", n.VLAN)
+			}
+			if n.Trunks != "" {
+				line += " trunks=" + n.Trunks
+			}
+			line += " firewall=" + onOff(n.Firewall)
+			if n.Rate != "" {
+				line += " rate=" + n.Rate + "MB/s"
+			}
+			if n.MTU > 0 {
+				line += fmt.Sprintf(" mtu=%d", n.MTU)
+			}
+			if n.LinkDown {
+				line += " link=down"
+			}
+			p("%s", line)
+		}
+	}
+	if st.ConfigError != "" {
+		p("Config:\tnot read: %s", st.ConfigError)
+	}
+	if ct.network == nil {
+		return
+	}
+	switch {
+	case len(st.IPAddresses) > 0 && st.IPAddressesFrom == guestnet.FromConfig:
+		p("IP Addresses:\t%s (from the config: the container's interfaces could not be read)", strings.Join(st.IPAddresses, ", "))
+	case len(st.IPAddresses) > 0:
+		p("IP Addresses:\t%s", strings.Join(st.IPAddresses, ", "))
+	default:
+		p("IP Addresses:\t%s", guestnet.Cell(nil, false, ct.network.err))
+	}
+	if st.IPAddressesError != "" {
+		p("  Reason:\t%s", st.IPAddressesError)
+	}
+	if len(st.Interfaces) > 0 {
+		p("Guest Interfaces:\t")
+		for _, ifc := range st.Interfaces {
+			p("  %s:\t%s %s", ifc.Name, ifc.MACAddress, strings.Join(ifc.IPAddresses, " "))
+		}
 	}
 }
