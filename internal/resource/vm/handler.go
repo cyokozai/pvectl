@@ -353,13 +353,16 @@ func (h *Handler) findQemu(ctx context.Context, c api.Client, name string) (*api
 // (ADR-010 §1) and neither matches nor blocks the VM.
 func (h *Handler) resolveRef(ctx context.Context, c api.Client, name string, spec *Spec) (*api.GuestRef, error) {
 	if spec.VMID != nil {
-		ref, err := c.GuestByID(ctx, *spec.VMID)
+		// The cluster row, not GuestByID, because the owner's name is
+		// needed: an update sends name, so a vmid owned by a differently
+		// named guest would rename that guest (#82).
+		owner, err := h.summaryByID(ctx, c, *spec.VMID)
 		switch {
 		case err == nil:
-			if ref.Type != "qemu" {
-				return nil, fmt.Errorf("vmid %d is a %s guest, not a VirtualMachine", *spec.VMID, ref.Type)
+			if err := checkVMIDOwner(name, *spec.VMID, owner); err != nil {
+				return nil, err
 			}
-			return ref, nil
+			return summaryRef(owner), nil
 		case errors.Is(err, api.ErrNotFound):
 			// Creating under a pinned vmid: the name must not already be
 			// taken by another VM, or apply would duplicate it.
@@ -495,4 +498,20 @@ func describeNetworks(p func(string, ...any), vm *VM) {
 			p("  %s:\t%s %s", ifc.Name, ifc.MACAddress, strings.Join(ifc.IPAddresses, " "))
 		}
 	}
+}
+
+// checkVMIDOwner rejects a pinned vmid that belongs to a different
+// object than the manifest names: a guest of another kind, or a VM
+// with another name. Treating it as an update would rewrite that
+// guest — its name first of all — under the manifest's name (#82).
+func checkVMIDOwner(name string, vmid int, owner *api.GuestSummary) error {
+	if owner.Type != "qemu" {
+		return fmt.Errorf("virtualmachine %q: spec.vmid %d belongs to %s guest %q, not a VirtualMachine — "+
+			"drop spec.vmid to create a new VM, or pin the vmid of the VM you mean", name, vmid, owner.Type, owner.Name)
+	}
+	if owner.Name != name {
+		return fmt.Errorf("virtualmachine %q: spec.vmid %d belongs to virtualmachine %q — "+
+			"drop spec.vmid to create a new VM, or set metadata.name to %q to manage that VM", name, vmid, owner.Name, owner.Name)
+	}
+	return nil
 }
