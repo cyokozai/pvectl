@@ -301,12 +301,12 @@ func formatUptime(seconds int64) string {
 // guest — its name first of all — under the manifest's name (#82).
 func checkVMIDOwner(name string, vmid int, owner *api.GuestSummary) error {
 	if owner.Type != "qemu" {
-		return fmt.Errorf("virtualmachine %q: spec.vmid %d belongs to %s guest %q, not to a VirtualMachine — "+
-			"drop spec.vmid to create a new VM, or pin the vmid of the VM you mean", name, vmid, owner.Type, owner.Name)
+		return fmt.Errorf("virtualmachine %q: spec.vmid %d belongs to %s guest %q, not a VirtualMachine — "+
+			"drop spec.vmid to resolve the VM by metadata.name (it is created only if no VM has that name), or pin the vmid of the VM you mean", name, vmid, owner.Type, owner.Name)
 	}
 	if owner.Name != name {
 		return fmt.Errorf("virtualmachine %q: spec.vmid %d belongs to virtualmachine %q — "+
-			"drop spec.vmid to create a new VM, or set metadata.name to %q to manage that VM", name, vmid, owner.Name, owner.Name)
+			"drop spec.vmid to resolve the VM by metadata.name (it is created only if no VM has that name), or set metadata.name to %q to manage that VM", name, vmid, owner.Name, owner.Name)
 	}
 	return nil
 }
