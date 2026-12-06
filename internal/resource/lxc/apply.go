@@ -258,13 +258,16 @@ func (h *Handler) applyUpdate(ctx context.Context, c api.Client, name string, sp
 // container does not exist yet.
 func (h *Handler) resolveRef(ctx context.Context, c api.Client, name string, spec *Spec) (*api.GuestRef, error) {
 	if spec.VMID != nil {
-		ref, err := c.GuestByID(ctx, *spec.VMID)
+		// The cluster row, not GuestByID, because the owner's name is
+		// needed: an update sends hostname, so a vmid owned by a
+		// differently named guest would rename that guest (#82).
+		owner, err := summaryByID(ctx, c, *spec.VMID)
 		switch {
 		case err == nil:
-			if ref.Type != "lxc" {
-				return nil, fmt.Errorf("vmid %d is a %s guest, not a LinuxContainer", *spec.VMID, ref.Type)
+			if err := checkVMIDOwner(name, *spec.VMID, owner); err != nil {
+				return nil, err
 			}
-			return ref, nil
+			return refOf(owner), nil
 		case errors.Is(err, api.ErrNotFound):
 			// Creating under a pinned vmid: the name must not already be
 			// taken by another container, or apply would duplicate it.
@@ -318,4 +321,21 @@ func (h *Handler) Diff(ctx context.Context, c api.Client, obj *runtime.Unstructu
 	}
 	d := diff.Compute(current, desired, NormalizeRules(desired))
 	return &d, nil
+}
+
+// checkVMIDOwner rejects a pinned vmid that belongs to a different
+// object than the manifest names: a guest of another kind, or a
+// container with another name. Treating it as an update would rewrite
+// that guest — its hostname first of all — under the manifest's name
+// (#82).
+func checkVMIDOwner(name string, vmid int, owner *api.GuestSummary) error {
+	if owner.Type != "lxc" {
+		return fmt.Errorf("linuxcontainer %q: spec.vmid %d belongs to %s guest %q, not a LinuxContainer — "+
+			"drop spec.vmid to resolve the container by metadata.name (it is created only if no container has that name), or pin the vmid of the container you mean", name, vmid, owner.Type, owner.Name)
+	}
+	if owner.Name != name {
+		return fmt.Errorf("linuxcontainer %q: spec.vmid %d belongs to linuxcontainer %q — "+
+			"drop spec.vmid to resolve the container by metadata.name (it is created only if no container has that name), or set metadata.name to %q to manage that container", name, vmid, owner.Name, owner.Name)
+	}
+	return nil
 }
