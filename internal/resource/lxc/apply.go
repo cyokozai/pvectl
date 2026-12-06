@@ -331,11 +331,11 @@ func (h *Handler) Diff(ctx context.Context, c api.Client, obj *runtime.Unstructu
 func checkVMIDOwner(name string, vmid int, owner *api.GuestSummary) error {
 	if owner.Type != "lxc" {
 		return fmt.Errorf("linuxcontainer %q: spec.vmid %d belongs to %s guest %q, not a LinuxContainer — "+
-			"drop spec.vmid to create a new container, or pin the vmid of the container you mean", name, vmid, owner.Type, owner.Name)
+			"drop spec.vmid to resolve the container by metadata.name (it is created only if no container has that name), or pin the vmid of the container you mean", name, vmid, owner.Type, owner.Name)
 	}
 	if owner.Name != name {
 		return fmt.Errorf("linuxcontainer %q: spec.vmid %d belongs to linuxcontainer %q — "+
-			"drop spec.vmid to create a new container, or set metadata.name to %q to manage that container", name, vmid, owner.Name, owner.Name)
+			"drop spec.vmid to resolve the container by metadata.name (it is created only if no container has that name), or set metadata.name to %q to manage that container", name, vmid, owner.Name, owner.Name)
 	}
 	return nil
 }
