@@ -29,6 +29,9 @@ func NormalizeRules(desired map[string]any) diff.Rules {
 		keyFeatures: normalizeFeaturesRule,
 		// Live omits onboot when it was never set, which means 0.
 		"onboot": normalizeOnbootRule,
+		"description": func(cur, des string) (string, string, bool) {
+			return trimDescription(cur), trimDescription(des), false
+		},
 	}
 	for key := range desired {
 		switch {
@@ -171,6 +174,13 @@ func normalizeFeaturesRule(cur, des string) (string, string, bool) {
 		}
 	}
 	return strings.Join(pickOpts(curOpts, managed), ","), strings.Join(pickOpts(desOpts, managed), ","), false
+}
+
+// trimDescription drops trailing whitespace the way pve-container does
+// when it writes the config (s/\s+$// on the description), so a
+// manifest written with YAML "|" matches what Proxmox VE stores.
+func trimDescription(s string) string {
+	return strings.TrimRight(s, " \t\n\r\f\v")
 }
 
 func normalizeTags(s string) string {

@@ -80,7 +80,7 @@ func typedConfigParams(name string, spec *Spec) map[string]any {
 		params["swap"] = *spec.Resources.Swap
 	}
 	if spec.Description != "" {
-		params["description"] = spec.Description
+		params["description"] = trimDescription(spec.Description)
 	}
 	// onboot comes from startOnBoot alone; runStrategy is power only.
 	// Leaving startOnBoot out keeps the key unmanaged.

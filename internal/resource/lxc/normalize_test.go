@@ -44,6 +44,38 @@ func TestNormalizeVolumes(t *testing.T) {
 	}
 }
 
+// TestNormalizeDescriptionTrailingWhitespace is issue #104: Proxmox VE
+// strips trailing whitespace from description on write (pve-container
+// runs s/\s+$// on it), so a manifest written with YAML "|" must not
+// differ from the stored value.
+func TestNormalizeDescriptionTrailingWhitespace(t *testing.T) {
+	tests := []struct {
+		name, current, desired string
+		equal                  bool
+	}{
+		{"trailing newline", "first\nsecond", "first\nsecond\n", true},
+		{"trailing spaces and blank lines", "first", "first \t\n\n", true},
+		{"leading whitespace kept", "first", "  first", false},
+		{"inner change", "first\nsecond", "first\nthird\n", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if eq, res := equalUnderRules(t, "description", tt.current, tt.desired); eq != tt.equal {
+				t.Errorf("equal = %v, want %v (entries: %+v)", eq, tt.equal, res.Entries)
+			}
+		})
+	}
+}
+
+// TestParamsTrimDescription: apply sends the value Proxmox VE will
+// store, so the PUT carries no trailing whitespace.
+func TestParamsTrimDescription(t *testing.T) {
+	spec := &Spec{Description: "first\nsecond\n"}
+	if got := typedConfigParams("web", spec)["description"]; got != "first\nsecond" {
+		t.Errorf("config description = %q, want trailing whitespace stripped", got)
+	}
+}
+
 func TestNormalizeNetworks(t *testing.T) {
 	tests := []struct {
 		name    string

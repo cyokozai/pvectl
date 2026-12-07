@@ -90,7 +90,7 @@ func cloneParams(name string, spec *Spec, newID int) map[string]any {
 		params["pool"] = spec.Pool
 	}
 	if spec.Description != "" {
-		params["description"] = spec.Description
+		params["description"] = trimDescription(spec.Description)
 	}
 	return params
 }
@@ -118,7 +118,7 @@ func typedConfigParams(name string, spec *Spec) map[string]any {
 		params["cpu"] = spec.Resources.CPU.Type
 	}
 	if spec.Description != "" {
-		params["description"] = spec.Description
+		params["description"] = trimDescription(spec.Description)
 	}
 	// onboot comes from startOnBoot alone; runStrategy is power only.
 	// Leaving startOnBoot out keeps the key unmanaged.

@@ -480,6 +480,7 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 			for k, v := range params {
 				g.Config[k] = v
 			}
+			stripDescription(g.Config)
 			materializeDisks(vmid, g.Config)
 			if g.Type == "lxc" {
 				s.materializeNICs(params, g.Config)
@@ -537,6 +538,7 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 		}
 		config[k] = v
 	}
+	stripDescription(config)
 	materializeDisks(vmid, config)
 	if typ == "lxc" {
 		s.materializeNICs(config, config)
@@ -1082,6 +1084,15 @@ func formParams(r *http.Request) map[string]any {
 		params[k] = r.PostForm.Get(k)
 	}
 	return params
+}
+
+// stripDescription drops trailing whitespace from the stored
+// description, the way qemu-server and pve-container write the guest
+// config (s/\s+$// on the description before it becomes comment lines).
+func stripDescription(config map[string]any) {
+	if d, ok := config["description"]; ok {
+		config["description"] = strings.TrimRight(fmt.Sprintf("%v", d), " \t\n\r\f\v")
+	}
 }
 
 func writeData(w http.ResponseWriter, data any) {
