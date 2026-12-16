@@ -198,7 +198,8 @@ power state and `onboot`.
 `TYPE` is a kind or one of its aliases: `vm`, `vms`, `virtualmachine`, and
 `virtualmachines` all name `VirtualMachine`; `ct`, `lxc`, `linuxcontainer`,
 and `linuxcontainers` name `LinuxContainer` (see
-[linuxcontainer.md](linuxcontainer.md)). New kinds join through a resource
+[linuxcontainer.md](linuxcontainer.md)); `node` / `no` and `storage` / `sto`
+name the read-only `Node` and `Storage`. New kinds join through a resource
 registry, so they gain every verb above without a new command.
 
 Global flags, accepted by every verb:
@@ -294,6 +295,30 @@ status:
         - 192.0.2.20
     ipAddressesFrom: guest
 ```
+
+### Looking up nodes and storages
+
+`Node` and `Storage` are read-only kinds: they answer what to write in a
+manifest's `spec.targetNode`, `networks[].bridge`, `rootfs.storage`, and
+`osTemplate.volid`. `apply`, `diff`, and `delete` refuse them.
+
+```bash
+pvectl get nodes                  # also: node, no
+pvectl get node -o wide           # adds BRIDGES, one read per online node
+pvectl get storage                # also: storages, sto; one row per node and storage
+pvectl get storage local          # every node that has a storage named local
+pvectl describe storage local     # the vztmpl and iso volids on it, per node
+```
+
+A node that cannot be read costs its own cell or row, not the command:
+`<offline>`, `<forbidden>`, or `<error>`. Proxmox VE leaves out of the
+storage list the storages the token cannot audit (`Datastore.Audit`), so a
+storage missing from the table may be one the token cannot see; a refused
+content read shows `<forbidden>` in `TEMPLATES` / `ISOS`. `-o wide` adds
+`SHARED`, `AVAIL`, and the `TEMPLATES` / `ISOS` counts to the storage table;
+`-o yaml` lists the volids under `status.volumes`. `-o yaml`, `-o json`, and
+`-o name` have no place for a placeholder row, so a node that refuses the
+storage read fails them (an offline node is left out).
 
 ## 5. Imperative verbs
 

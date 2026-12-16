@@ -195,7 +195,8 @@ pvectl describe vm web-server
 `TYPE` は kind かその別名である。`vm`、`vms`、`virtualmachine`、
 `virtualmachines` はいずれも `VirtualMachine` を指し、`ct`、`lxc`、
 `linuxcontainer`、`linuxcontainers` は `LinuxContainer` を指す
-（[linuxcontainer.jp.md](linuxcontainer.jp.md)）。新しい kind はリソース
+（[linuxcontainer.jp.md](linuxcontainer.jp.md)）。`node` / `no` と
+`storage` / `sto` は読み取り専用の `Node` と `Storage` を指す。新しい kind はリソース
 レジストリを通じて参加するので、新しいコマンドなしに上記すべての動詞を得る。
 
 すべての動詞が受け付けるグローバルフラグ:
@@ -287,6 +288,30 @@ status:
         - 192.0.2.20
     ipAddressesFrom: guest
 ```
+
+### ノードとストレージを調べる
+
+`Node` と `Storage` は読み取り専用の kind で、マニフェストの `spec.targetNode`、
+`networks[].bridge`、`rootfs.storage`、`osTemplate.volid` に何を書けばよいかを
+答える。`apply`、`diff`、`delete` はこれらを受け付けない。
+
+```bash
+pvectl get nodes                  # node、no でもよい
+pvectl get node -o wide           # BRIDGES 列が付く。online のノードごとに 1 回読む
+pvectl get storage                # storages、sto でもよい。行はノードとストレージの組ごと
+pvectl get storage local          # local という名前のストレージを持つ全ノードの行
+pvectl describe storage local     # ノードごとに、そこにある vztmpl と iso の volid
+```
+
+読めなかったノードは、コマンド全体ではなくそのセルか行だけで済む。
+`<offline>`、`<forbidden>`、`<error>` のいずれかを示す。Proxmox VE は、トークンが
+監査できない（`Datastore.Audit` が無い）ストレージを一覧から省くので、表に無い
+ストレージはトークンから見えていないだけかもしれない。中身の読み取りを拒まれた
+ときは `TEMPLATES` / `ISOS` に `<forbidden>` が出る。ストレージの
+`-o wide` は `SHARED`、`AVAIL`、`TEMPLATES` / `ISOS` の数を足し、`-o yaml` は
+`status.volumes` に volid を並べる。`-o yaml`・`-o json`・`-o name` には理由を
+示す行を置く場所が無いので、ストレージの読み取りを拒んだノードがあれば失敗する
+（offline のノードは省く）。
 
 ## 5. 命令的動詞
 
