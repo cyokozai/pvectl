@@ -80,7 +80,7 @@ func applyOne(cmd *cobra.Command, f *cliopt.Factory, reg *resource.Registry, cli
 	}
 	applier, ok := h.(resource.Applier)
 	if !ok {
-		return fmt.Errorf("resource type %s does not support apply", h.GVK().Kind)
+		return unsupported(h, "apply")
 	}
 	res, err := applier.Apply(cmd.Context(), client, obj, opts)
 	if err != nil {

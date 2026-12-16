@@ -97,3 +97,50 @@ func TestStartRejectsKindWithoutStarter(t *testing.T) {
 		t.Fatalf("start error = %v, want a \"does not support start\" message", err)
 	}
 }
+
+// The built-in Node kind (#73) is read-only: every writing verb says so
+// in words a user can act on, not only that the verb is unsupported.
+func TestBuiltinNodeIsReadOnly(t *testing.T) {
+	const readOnly = "kind Node is read-only"
+
+	t.Run("apply", func(t *testing.T) {
+		e := newEnv(t)
+		_ = e.run(t, "apply", "-f", writeManifest(t, nodeDoc))
+		if !strings.Contains(e.stderr.String(), readOnly) {
+			t.Errorf("stderr = %q, want %q", e.stderr.String(), readOnly)
+		}
+	})
+	t.Run("diff", func(t *testing.T) {
+		e := newEnv(t)
+		err := e.run(t, "diff", "-f", writeManifest(t, nodeDoc))
+		if err == nil || !strings.Contains(err.Error(), readOnly) {
+			t.Errorf("diff error = %v, want %q", err, readOnly)
+		}
+	})
+	t.Run("delete by name", func(t *testing.T) {
+		e := newEnv(t)
+		err := e.run(t, "delete", "node", "pve1")
+		if err == nil || !strings.Contains(err.Error(), readOnly) {
+			t.Errorf("delete error = %v, want %q", err, readOnly)
+		}
+	})
+	t.Run("delete by manifest", func(t *testing.T) {
+		e := newEnv(t)
+		err := e.run(t, "delete", "-f", writeManifest(t, nodeDoc))
+		if err == nil || !strings.Contains(err.Error(), readOnly) {
+			t.Errorf("delete error = %v, want %q", err, readOnly)
+		}
+	})
+}
+
+func TestGetNodeBuiltin(t *testing.T) {
+	e := newEnv(t)
+	if err := e.run(t, "get", "no"); err != nil {
+		t.Fatalf("get no: %v", err)
+	}
+	for _, want := range []string{"NAME", "pve1", "pve2"} {
+		if !strings.Contains(e.stdout.String(), want) {
+			t.Errorf("stdout lacks %q:\n%s", want, e.stdout.String())
+		}
+	}
+}

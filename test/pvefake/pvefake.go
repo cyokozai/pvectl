@@ -120,7 +120,7 @@ type Server struct {
 	agentError   string
 
 	// nodes is what GET /nodes reports, in AddNode order.
-	nodes []nodeRow
+	nodes []Node
 
 	// volumes holds storage content per "node/storage".
 	volumes   map[string][]Volume
@@ -283,6 +283,9 @@ var (
 	rxDiskKey = regexp.MustCompile(`^((scsi|virtio|sata|ide)\d+|rootfs|mp\d+)$`)
 )
 
+// Node endpoints (#73: the read-only Node kind).
+var rxNodeNet = regexp.MustCompile(`^/api2/json/nodes/([^/]+)/network$`)
+
 // Storage endpoints (M2: LXC os templates).
 var (
 	rxStContent  = regexp.MustCompile(`^/api2/json/nodes/([^/]+)/storage/([^/]+)/content$`)
@@ -353,6 +356,8 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		s.handleCreate(w, r)
 	case rxGuest.MatchString(path) && r.Method == http.MethodDelete:
 		s.handleDelete(w, r)
+	case rxNodeNet.MatchString(path) && r.Method == http.MethodGet:
+		s.handleNodeNetwork(w, r)
 	case rxStContent.MatchString(path) && r.Method == http.MethodGet:
 		s.handleStorageContent(w, r)
 	case rxStDownload.MatchString(path) && r.Method == http.MethodPost:
@@ -884,17 +889,51 @@ func nameKey(typ string) string {
 	return "name"
 }
 
-type nodeRow struct {
-	name   string
-	status string
+// Node is one cluster node as the fake holds it: what GET /nodes
+// reports, and what the node's own endpoints answer.
+type Node struct {
+	Name   string
+	Status string // online | offline | unknown
+	// Load, reported by GET /nodes for an online node only, as Proxmox
+	// VE does.
+	CPU    float64 // fraction of MaxCPU
+	MaxCPU int
+	Mem    uint64 // bytes
+	MaxMem uint64 // bytes
+	Uptime int64  // seconds
+	// Bridges is what GET /nodes/{node}/network?type=any_bridge answers.
+	Bridges []Bridge
+	// NetworkDenied answers that read with HTTP 403, as Proxmox VE does
+	// for a token without Sys.Audit on the node.
+	NetworkDenied bool
+}
+
+// Bridge is one Linux or OVS bridge on a node.
+type Bridge struct {
+	Name   string
+	Type   string // bridge | OVSBridge
+	CIDR   string
+	CIDR6  string
+	Active bool
 }
 
 // AddNode registers a cluster node for GET /nodes. Nothing else in the
 // fake checks node names.
 func (s *Server) AddNode(name, status string) {
+	s.PutNode(Node{Name: name, Status: status})
+}
+
+// PutNode adds a node, or replaces the one with the same name.
+func (s *Server) PutNode(n Node) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.nodes = append(s.nodes, nodeRow{name: name, status: status})
+	for i := range s.nodes {
+		if s.nodes[i].Name == n.Name {
+			s.nodes[i] = n
+			return
+		}
+	}
+	s.nodes = append(s.nodes, n)
 }
 
 func (s *Server) handleNodes(w http.ResponseWriter) {
@@ -902,9 +941,72 @@ func (s *Server) handleNodes(w http.ResponseWriter) {
 	defer s.mu.Unlock()
 	list := make([]any, 0, len(s.nodes))
 	for _, n := range s.nodes {
-		list = append(list, map[string]any{"node": n.name, "status": n.status, "type": "node"})
+		row := map[string]any{"node": n.Name, "status": n.Status, "type": "node", "id": "node/" + n.Name}
+		if n.Status == "online" {
+			row["cpu"] = n.CPU
+			row["maxcpu"] = float64(n.MaxCPU)
+			row["mem"] = float64(n.Mem)
+			row["maxmem"] = float64(n.MaxMem)
+			row["uptime"] = float64(n.Uptime)
+		}
+		list = append(list, row)
 	}
 	writeData(w, list)
+}
+
+// node returns a copy of the named node, answering for the caller when
+// a real cluster would refuse: an unknown name, or an offline node the
+// API cannot proxy to.
+func (s *Server) node(w http.ResponseWriter, name string) (Node, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, n := range s.nodes {
+		if n.Name != name {
+			continue
+		}
+		if n.Status != "online" {
+			writeAPIErrorStatus(w, 595, fmt.Sprintf("no route to host (node %s is %s)", name, n.Status))
+			return Node{}, false
+		}
+		return n, true
+	}
+	writeAPIError(w, fmt.Sprintf("hostname lookup '%s' failed - failed to get address info for: %s", name, name))
+	return Node{}, false
+}
+
+func (s *Server) handleNodeNetwork(w http.ResponseWriter, r *http.Request) {
+	m := rxNodeNet.FindStringSubmatch(r.URL.Path)
+	n, ok := s.node(w, m[1])
+	if !ok {
+		return
+	}
+	if n.NetworkDenied {
+		writeForbidden(w)
+		return
+	}
+	typ := r.URL.Query().Get("type")
+	list := []any{}
+	for _, b := range n.Bridges {
+		if typ != "" && typ != "any_bridge" && typ != b.Type {
+			continue
+		}
+		row := map[string]any{"iface": b.Name, "type": b.Type, "active": boolInt(b.Active)}
+		if b.CIDR != "" {
+			row["cidr"] = b.CIDR
+		}
+		if b.CIDR6 != "" {
+			row["cidr6"] = b.CIDR6
+		}
+		list = append(list, row)
+	}
+	writeData(w, list)
+}
+
+func boolInt(b bool) float64 {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 // AddVolume seeds a volume into a node's storage.

@@ -93,6 +93,10 @@ type Fake struct {
 	// Nodes is what ListNodes reports. Nil is a cluster with no nodes,
 	// so a test that reaches ListNodes has to seed it.
 	Nodes []api.NodeSummary
+	// NodeNetworks is what NodeNetwork reports per node, and
+	// NodeNetworkErr the failure it reports instead.
+	NodeNetworks   map[string][]api.NodeInterface
+	NodeNetworkErr map[string]error
 
 	// LXC and storage (M2). Volumes holds storage content per
 	// "node/storage"; seed it with AddVolume.
@@ -504,6 +508,16 @@ func (f *Fake) ListNodes(context.Context) ([]api.NodeSummary, error) {
 		return nil, err
 	}
 	return append([]api.NodeSummary(nil), f.Nodes...), nil
+}
+
+func (f *Fake) NodeNetwork(_ context.Context, node, _ string) ([]api.NodeInterface, error) {
+	if err := f.fail("NodeNetwork"); err != nil {
+		return nil, err
+	}
+	if err := f.NodeNetworkErr[node]; err != nil {
+		return nil, err
+	}
+	return append([]api.NodeInterface(nil), f.NodeNetworks[node]...), nil
 }
 
 func (f *Fake) StorageContent(ctx context.Context, node, storage, content string) ([]api.StorageVolume, error) {

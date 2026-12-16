@@ -68,10 +68,26 @@ type StorageVolume struct {
 	Size    uint64
 }
 
-// NodeSummary is one row of /nodes.
+// NodeSummary is one row of /nodes. The load fields are reported for
+// an online node only; an offline one leaves them zero.
 type NodeSummary struct {
 	Name   string
-	Status string // online | offline | unknown
+	Status string  // online | offline | unknown
+	CPU    float64 // current usage fraction
+	MaxCPU int
+	Mem    uint64
+	MaxMem uint64
+	Uptime int64
+}
+
+// NodeInterface is one row of /nodes/{node}/network: an interface as
+// the node's network config describes it.
+type NodeInterface struct {
+	Name   string
+	Type   string // bridge | OVSBridge | eth | bond | vlan ...
+	CIDR   string
+	CIDR6  string
+	Active bool
 }
 
 // GuestRef identifies a guest precisely enough to build API paths.
@@ -177,6 +193,10 @@ type Client interface {
 
 	// ListNodes returns the cluster's nodes. (GET /nodes)
 	ListNodes(ctx context.Context) ([]NodeSummary, error)
+	// NodeNetwork returns a node's interfaces of one type, e.g.
+	// "any_bridge" ("" for all). A refused read matches ErrForbidden.
+	// (GET /nodes/{node}/network?type=...)
+	NodeNetwork(ctx context.Context, node, ifaceType string) ([]NodeInterface, error)
 
 	// NextID asks the cluster for the next free vmid.
 	NextID(ctx context.Context) (int, error)

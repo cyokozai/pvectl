@@ -416,9 +416,64 @@ func (t *telmateClient) ListNodes(ctx context.Context) ([]NodeSummary, error) {
 		if !ok {
 			continue
 		}
-		nodes = append(nodes, NodeSummary{Name: asString(row["node"]), Status: asString(row["status"])})
+		nodes = append(nodes, NodeSummary{
+			Name:   asString(row["node"]),
+			Status: asString(row["status"]),
+			CPU:    asFloat(row["cpu"]),
+			MaxCPU: asInt(row["maxcpu"]),
+			Mem:    uint64(asFloat(row["mem"])),
+			MaxMem: uint64(asFloat(row["maxmem"])),
+			Uptime: int64(asFloat(row["uptime"])),
+		})
 	}
 	return nodes, nil
+}
+
+func (t *telmateClient) NodeNetwork(ctx context.Context, node, ifaceType string) ([]NodeInterface, error) {
+	path := fmt.Sprintf("/nodes/%s/network", node)
+	if ifaceType != "" {
+		path += "?type=" + url.QueryEscape(ifaceType)
+	}
+	body, err := t.raw().Get(ctx, path)
+	if err != nil {
+		return nil, readError(ctx, fmt.Sprintf("network of node %s", node), "Sys.Audit on /nodes/"+node, err)
+	}
+	if body["data"] == nil {
+		return nil, nil
+	}
+	rows, ok := body["data"].([]any)
+	if !ok {
+		return nil, fmt.Errorf("network of node %s: unexpected response %v", node, body)
+	}
+	out := make([]NodeInterface, 0, len(rows))
+	for _, item := range rows {
+		row, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		out = append(out, NodeInterface{
+			Name:   asString(row["iface"]),
+			Type:   asString(row["type"]),
+			CIDR:   asString(row["cidr"]),
+			CIDR6:  asString(row["cidr6"]),
+			Active: asBool(row["active"]),
+		})
+	}
+	return out, nil
+}
+
+// readError wraps a failed read of a node-scoped endpoint: the
+// deadline as itself, a 403 as ErrForbidden naming the privilege, the
+// rest as they came.
+func readError(ctx context.Context, what, privilege string, err error) error {
+	switch {
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case isForbidden(err):
+		return fmt.Errorf("%w: reading %s (the token or user needs %s): %w", ErrForbidden, what, privilege, err)
+	default:
+		return fmt.Errorf("failed to read %s: %w", what, err)
+	}
 }
 
 func (t *telmateClient) StorageContent(ctx context.Context, node, storage, content string) ([]StorageVolume, error) {
