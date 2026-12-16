@@ -257,6 +257,23 @@ func (t *telmateClient) StopGuest(ctx context.Context, ref *GuestRef) error {
 	return nil
 }
 
+func (t *telmateClient) GuestStatus(ctx context.Context, ref *GuestRef) (string, error) {
+	path := fmt.Sprintf("/nodes/%s/%s/%d/status/current", ref.Node, guestType(ref), ref.VMID)
+	body, err := t.raw().Get(ctx, path)
+	if err != nil {
+		return "", readError(ctx, fmt.Sprintf("status of guest %d", ref.VMID), fmt.Sprintf("VM.Audit on /vms/%d", ref.VMID), err)
+	}
+	row, ok := body["data"].(map[string]any)
+	if !ok {
+		return "", fmt.Errorf("status of guest %d: unexpected response %v", ref.VMID, body)
+	}
+	status := asString(row["status"])
+	if status == "" {
+		return "", fmt.Errorf("status of guest %d: no status in %v", ref.VMID, row)
+	}
+	return status, nil
+}
+
 func (t *telmateClient) MigrateGuest(ctx context.Context, ref *GuestRef, target string, online bool) error {
 	params := map[string]any{"target": target}
 	if online {

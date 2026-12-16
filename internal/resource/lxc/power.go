@@ -27,13 +27,12 @@ func wantsPowerConvergence(s RunStrategy) bool {
 }
 
 // plannedPowerFor reports the transition runStrategy wants given the
-// live cluster row. A nil summary means nothing was read, which only
-// happens when no strategy asked for convergence.
-func plannedPowerFor(s RunStrategy, summary *api.GuestSummary) powerAction {
-	if summary == nil || !wantsPowerConvergence(s) {
+// live power state (status/current's "status").
+func plannedPowerFor(s RunStrategy, status string) powerAction {
+	if !wantsPowerConvergence(s) {
 		return powerNone
 	}
-	running := summary.Status == "running"
+	running := status == "running"
 	switch {
 	case s == RunStrategyAlways && !running:
 		return powerStart
@@ -42,6 +41,23 @@ func plannedPowerFor(s RunStrategy, summary *api.GuestSummary) powerAction {
 	default:
 		return powerNone
 	}
+}
+
+// plannedPower reads the live power state and reports the transition
+// spec.runStrategy wants. The state comes from status/current, not the
+// cluster row: /cluster/resources is refreshed by pvestatd only every
+// few seconds, so right after a start or stop it still reports the old
+// state and apply would answer "unchanged" (#109). Manual and an
+// undeclared runStrategy read nothing.
+func plannedPower(ctx context.Context, c api.Client, spec *Spec, ref *api.GuestRef) (powerAction, error) {
+	if !wantsPowerConvergence(spec.RunStrategy) {
+		return powerNone, nil
+	}
+	status, err := c.GuestStatus(ctx, ref)
+	if err != nil {
+		return powerNone, err
+	}
+	return plannedPowerFor(spec.RunStrategy, status), nil
 }
 
 // applyPower performs the planned transition.
@@ -60,19 +76,15 @@ func applyPower(ctx context.Context, c api.Client, action powerAction, ref *api.
 // spec.runStrategy wants. A container is created stopped, and Proxmox's
 // own start=1 is not used, so the power state is handled in one place.
 func reconcilePower(ctx context.Context, c api.Client, spec *Spec, ref *api.GuestRef) error {
-	if !wantsPowerConvergence(spec.RunStrategy) {
-		return nil
-	}
-	summary, err := summaryByID(ctx, c, ref.VMID)
+	action, err := plannedPower(ctx, c, spec, ref)
 	if err != nil {
 		return err
 	}
-	return applyPower(ctx, c, plannedPowerFor(spec.RunStrategy, summary), ref)
+	return applyPower(ctx, c, action, ref)
 }
 
-// summaryByID returns the cluster-level row for a vmid. GuestRef alone
-// carries no power state or pool, and api.Client has no per-guest
-// status call.
+// summaryByID returns the cluster-level row for a vmid: the pool and
+// the owner of a vmid, which GuestRef alone does not carry.
 func summaryByID(ctx context.Context, c api.Client, vmid int) (*api.GuestSummary, error) {
 	guests, err := c.ListGuests(ctx)
 	if err != nil {

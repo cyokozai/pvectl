@@ -27,6 +27,11 @@ type Guest struct {
 	Node   string
 	Type   string // qemu | lxc
 	Status string // running | stopped
+	// ClusterStatus, when non-empty, is what /cluster/resources reports
+	// instead of Status. It models pvestatd lagging a few seconds behind
+	// a start or stop: status/current always answers Status. Start and
+	// stop leave it alone; set it with SetClusterStatus.
+	ClusterStatus string
 	// Pool is the resource pool the guest was created into.
 	Pool   string
 	Config map[string]any
@@ -227,6 +232,17 @@ func (s *Server) Guest(vmid int) *Guest {
 	return &copied
 }
 
+// SetClusterStatus makes /cluster/resources report status for vmid
+// while status/current keeps answering the guest's real Status: the
+// window right after a start or stop, before pvestatd catches up.
+func (s *Server) SetClusterStatus(vmid int, status string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if g, ok := s.guests[vmid]; ok {
+		g.ClusterStatus = status
+	}
+}
+
 // FailNext makes the next task of the given operation fail with the
 // given exit status (e.g. "unable to create VM - disk full").
 func (s *Server) FailNext(op, exitStatus string) {
@@ -270,6 +286,7 @@ var (
 	rxClone  = regexp.MustCompile(`^/api2/json/nodes/([^/]+)/(qemu|lxc)/(\d+)/clone$`)
 	rxGuest  = regexp.MustCompile(`^/api2/json/nodes/([^/]+)/(qemu|lxc)/(\d+)$`)
 	rxStatus = regexp.MustCompile(`^/api2/json/nodes/([^/]+)/(qemu|lxc)/(\d+)/status/(start|stop)$`)
+	rxStCur  = regexp.MustCompile(`^/api2/json/nodes/([^/]+)/(qemu|lxc)/(\d+)/status/current$`)
 	rxCreate = regexp.MustCompile(`^/api2/json/nodes/([^/]+)/(qemu|lxc)$`)
 	rxTask   = regexp.MustCompile(`^/api2/json/nodes/([^/]+)/tasks/([^/]+)/status$`)
 	rxResize = regexp.MustCompile(`^/api2/json/nodes/([^/]+)/(qemu|lxc)/(\d+)/resize$`)
@@ -351,6 +368,8 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		s.handleLxcInterfaces(w, r)
 	case rxClone.MatchString(path) && r.Method == http.MethodPost:
 		s.handleClone(w, r)
+	case rxStCur.MatchString(path) && r.Method == http.MethodGet:
+		s.handleStatusCurrent(w, r)
 	case rxStatus.MatchString(path) && r.Method == http.MethodPost:
 		s.handleLifecycle(w, r)
 	case rxCreate.MatchString(path) && r.Method == http.MethodPost:
@@ -410,13 +429,17 @@ func (s *Server) handleResources(w http.ResponseWriter, _ *http.Request) {
 	defer s.mu.Unlock()
 	list := make([]any, 0, len(s.guests))
 	for _, g := range s.guests {
+		status := g.Status
+		if g.ClusterStatus != "" {
+			status = g.ClusterStatus
+		}
 		row := map[string]any{
 			"id":     fmt.Sprintf("%s/%d", g.Type, g.VMID),
 			"vmid":   float64(g.VMID),
 			"name":   g.Name,
 			"node":   g.Node,
 			"type":   g.Type,
-			"status": g.Status,
+			"status": status,
 			// Proxmox VE reports sizing from the config: maxcpu is the
 			// vCPU count (sockets x cores, or vcpus when set), maxmem is
 			// in bytes, and uptime counts only while the guest runs.
@@ -424,7 +447,7 @@ func (s *Server) handleResources(w http.ResponseWriter, _ *http.Request) {
 			"maxmem": float64(configInt(g.Config, "memory")) * (1 << 20),
 			"uptime": float64(0),
 		}
-		if g.Status == "running" {
+		if status == "running" {
 			row["uptime"] = float64(3600)
 		}
 		if g.Pool != "" {
@@ -633,6 +656,27 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.finishTask(w, m[1], "delete")
+}
+
+// handleStatusCurrent answers GET .../status/current with the guest's
+// real power state, which Proxmox VE reads directly rather than from
+// the pvestatd cache behind /cluster/resources.
+func (s *Server) handleStatusCurrent(w http.ResponseWriter, r *http.Request) {
+	m := rxStCur.FindStringSubmatch(r.URL.Path)
+	vmid, _ := strconv.Atoi(m[3])
+
+	s.mu.Lock()
+	g, ok := s.guests[vmid]
+	var row map[string]any
+	if ok && g.Node == m[1] && g.Type == m[2] {
+		row = map[string]any{"vmid": float64(g.VMID), "name": g.Name, "status": g.Status}
+	}
+	s.mu.Unlock()
+	if row == nil {
+		writeAPIError(w, fmt.Sprintf("Configuration file 'nodes/%s/%s/%d.conf' does not exist", m[1], m[2], vmid))
+		return
+	}
+	writeData(w, row)
 }
 
 func (s *Server) handleLifecycle(w http.ResponseWriter, r *http.Request) {
