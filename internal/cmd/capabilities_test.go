@@ -144,3 +144,11 @@ func TestGetNodeBuiltin(t *testing.T) {
 		}
 	}
 }
+
+func TestBuiltinStorageIsReadOnly(t *testing.T) {
+	e := newEnv(t)
+	err := e.run(t, "delete", "storage", "local")
+	if err == nil || !strings.Contains(err.Error(), "kind Storage is read-only") {
+		t.Errorf("delete storage error = %v, want \"kind Storage is read-only\"", err)
+	}
+}

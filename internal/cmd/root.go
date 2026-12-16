@@ -16,6 +16,7 @@ import (
 	"github.com/cyokozai/pvectl/internal/resource"
 	"github.com/cyokozai/pvectl/internal/resource/lxc"
 	"github.com/cyokozai/pvectl/internal/resource/node"
+	"github.com/cyokozai/pvectl/internal/resource/storage"
 	"github.com/cyokozai/pvectl/internal/resource/vm"
 	"github.com/cyokozai/pvectl/internal/verbose"
 )
@@ -43,6 +44,7 @@ func DefaultRegistry() *resource.Registry {
 	reg.Register(vm.NewHandler())
 	reg.Register(lxc.NewHandler())
 	reg.Register(node.NewHandler())
+	reg.Register(storage.NewHandler())
 	return reg
 }
 

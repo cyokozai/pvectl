@@ -68,6 +68,20 @@ type StorageVolume struct {
 	Size    uint64
 }
 
+// StorageSummary is one row of /nodes/{node}/storage: a storage as
+// that node sees it. The sizes are reported for an active storage only.
+type StorageSummary struct {
+	Name    string
+	Type    string // dir | lvmthin | zfspool | nfs | cephfs ...
+	Content string // comma list as Proxmox VE writes it: iso,vztmpl,...
+	Active  bool
+	Enabled bool
+	Shared  bool
+	Used    uint64
+	Total   uint64
+	Avail   uint64
+}
+
 // NodeSummary is one row of /nodes. The load fields are reported for
 // an online node only; an offline one leaves them zero.
 type NodeSummary struct {
@@ -153,8 +167,12 @@ type Client interface {
 	// (PUT /nodes/{node}/lxc/{vmid}/config)
 	UpdateLxcConfig(ctx context.Context, ref *GuestRef, params map[string]any) error
 
+	// ListStorage returns the storages a node sees. A refused read
+	// matches ErrForbidden. (GET /nodes/{node}/storage)
+	ListStorage(ctx context.Context, node string) ([]StorageSummary, error)
 	// StorageContent lists volumes on a storage, filtered by content type
-	// ("vztmpl" etc.). (GET /nodes/{node}/storage/{storage}/content?content=...)
+	// ("vztmpl" etc., "" for all). A refused read matches ErrForbidden.
+	// (GET /nodes/{node}/storage/{storage}/content?content=...)
 	StorageContent(ctx context.Context, node, storage, content string) ([]StorageVolume, error)
 	// DownloadURL asks the node to download a file into the storage and
 	// waits for the task. params take the raw endpoint keys: content,

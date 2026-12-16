@@ -288,6 +288,7 @@ var rxNodeNet = regexp.MustCompile(`^/api2/json/nodes/([^/]+)/network$`)
 
 // Storage endpoints (M2: LXC os templates).
 var (
+	rxStList     = regexp.MustCompile(`^/api2/json/nodes/([^/]+)/storage$`)
 	rxStContent  = regexp.MustCompile(`^/api2/json/nodes/([^/]+)/storage/([^/]+)/content$`)
 	rxStDownload = regexp.MustCompile(`^/api2/json/nodes/([^/]+)/storage/([^/]+)/download-url$`)
 )
@@ -358,6 +359,8 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		s.handleDelete(w, r)
 	case rxNodeNet.MatchString(path) && r.Method == http.MethodGet:
 		s.handleNodeNetwork(w, r)
+	case rxStList.MatchString(path) && r.Method == http.MethodGet:
+		s.handleStorageList(w, r)
 	case rxStContent.MatchString(path) && r.Method == http.MethodGet:
 		s.handleStorageContent(w, r)
 	case rxStDownload.MatchString(path) && r.Method == http.MethodPost:
@@ -906,6 +909,29 @@ type Node struct {
 	// NetworkDenied answers that read with HTTP 403, as Proxmox VE does
 	// for a token without Sys.Audit on the node.
 	NetworkDenied bool
+	// Storages is what GET /nodes/{node}/storage answers. Their content
+	// is seeded with AddVolume.
+	Storages []Storage
+	// StorageDenied answers GET /nodes/{node}/storage with HTTP 403.
+	StorageDenied bool
+}
+
+// Storage is one storage as a node sees it.
+type Storage struct {
+	Name    string
+	Type    string // dir | lvmthin | zfspool | nfs ...
+	Content string // comma list: iso,vztmpl,images,rootdir,backup ...
+	Shared  bool
+	// Disabled is disabled in the storage config: neither enabled nor
+	// active. Inactive is enabled but not reachable from the node.
+	Disabled bool
+	Inactive bool
+	Used     uint64
+	Total    uint64
+	Avail    uint64
+	// ContentDenied answers the content listing with HTTP 403, as
+	// Proxmox VE does for a token without Datastore.Audit on it.
+	ContentDenied bool
 }
 
 // Bridge is one Linux or OVS bridge on a node.
@@ -1002,6 +1028,55 @@ func (s *Server) handleNodeNetwork(w http.ResponseWriter, r *http.Request) {
 	writeData(w, list)
 }
 
+func (s *Server) handleStorageList(w http.ResponseWriter, r *http.Request) {
+	m := rxStList.FindStringSubmatch(r.URL.Path)
+	n, ok := s.node(w, m[1])
+	if !ok {
+		return
+	}
+	if n.StorageDenied {
+		writeForbidden(w)
+		return
+	}
+	list := []any{}
+	for _, st := range n.Storages {
+		row := map[string]any{
+			"storage": st.Name,
+			"type":    st.Type,
+			"content": st.Content,
+			"shared":  boolInt(st.Shared),
+			"enabled": boolInt(!st.Disabled),
+			"active":  boolInt(!st.Disabled && !st.Inactive),
+		}
+		if !st.Disabled && !st.Inactive {
+			row["used"] = float64(st.Used)
+			row["total"] = float64(st.Total)
+			row["avail"] = float64(st.Avail)
+		}
+		list = append(list, row)
+	}
+	writeData(w, list)
+}
+
+// contentDenied reports whether the node's storage refuses its content
+// listing. A node the fake does not know refuses nothing, so tests that
+// only seed volumes keep working.
+func (s *Server) contentDenied(node, storage string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, n := range s.nodes {
+		if n.Name != node {
+			continue
+		}
+		for _, st := range n.Storages {
+			if st.Name == storage {
+				return st.ContentDenied
+			}
+		}
+	}
+	return false
+}
+
 func boolInt(b bool) float64 {
 	if b {
 		return 1
@@ -1030,6 +1105,10 @@ func (s *Server) Downloads() []map[string]any {
 func (s *Server) handleStorageContent(w http.ResponseWriter, r *http.Request) {
 	m := rxStContent.FindStringSubmatch(r.URL.Path)
 	content := r.URL.Query().Get("content")
+	if s.contentDenied(m[1], m[2]) {
+		writeForbidden(w)
+		return
+	}
 
 	s.mu.Lock()
 	list := []any{}

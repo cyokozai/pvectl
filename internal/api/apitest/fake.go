@@ -97,6 +97,12 @@ type Fake struct {
 	// NodeNetworkErr the failure it reports instead.
 	NodeNetworks   map[string][]api.NodeInterface
 	NodeNetworkErr map[string]error
+	// Storages is what ListStorage reports per node, and StorageErr the
+	// failure it reports instead. ContentErr is what StorageContent
+	// reports instead of Volumes, per "node/storage".
+	Storages   map[string][]api.StorageSummary
+	StorageErr map[string]error
+	ContentErr map[string]error
 
 	// LXC and storage (M2). Volumes holds storage content per
 	// "node/storage"; seed it with AddVolume.
@@ -520,8 +526,21 @@ func (f *Fake) NodeNetwork(_ context.Context, node, _ string) ([]api.NodeInterfa
 	return append([]api.NodeInterface(nil), f.NodeNetworks[node]...), nil
 }
 
+func (f *Fake) ListStorage(_ context.Context, node string) ([]api.StorageSummary, error) {
+	if err := f.fail("ListStorage"); err != nil {
+		return nil, err
+	}
+	if err := f.StorageErr[node]; err != nil {
+		return nil, err
+	}
+	return append([]api.StorageSummary(nil), f.Storages[node]...), nil
+}
+
 func (f *Fake) StorageContent(ctx context.Context, node, storage, content string) ([]api.StorageVolume, error) {
 	if err := f.fail("StorageContent"); err != nil {
+		return nil, err
+	}
+	if err := f.ContentErr[node+"/"+storage]; err != nil {
 		return nil, err
 	}
 	var out []api.StorageVolume

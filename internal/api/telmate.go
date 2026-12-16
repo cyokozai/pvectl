@@ -463,17 +463,55 @@ func (t *telmateClient) NodeNetwork(ctx context.Context, node, ifaceType string)
 }
 
 // readError wraps a failed read of a node-scoped endpoint: the
-// deadline as itself, a 403 as ErrForbidden naming the privilege, the
-// rest as they came.
+// deadline as itself, a 403 as ErrForbidden naming the privilege when
+// it is known, the rest as they came. (Proxmox VE leaves the storages a
+// token cannot audit out of /nodes/{node}/storage rather than refusing
+// the list, so a 403 there has no single privilege to name.)
 func readError(ctx context.Context, what, privilege string, err error) error {
 	switch {
 	case ctx.Err() != nil:
 		return ctx.Err()
+	case isForbidden(err) && privilege == "":
+		return fmt.Errorf("%w: reading %s: %w", ErrForbidden, what, err)
 	case isForbidden(err):
 		return fmt.Errorf("%w: reading %s (the token or user needs %s): %w", ErrForbidden, what, privilege, err)
 	default:
 		return fmt.Errorf("failed to read %s: %w", what, err)
 	}
+}
+
+func (t *telmateClient) ListStorage(ctx context.Context, node string) ([]StorageSummary, error) {
+	path := fmt.Sprintf("/nodes/%s/storage", node)
+	body, err := t.raw().Get(ctx, path)
+	if err != nil {
+		return nil, readError(ctx, fmt.Sprintf("storages of node %s", node), "", err)
+	}
+	if body["data"] == nil {
+		return nil, nil
+	}
+	rows, ok := body["data"].([]any)
+	if !ok {
+		return nil, fmt.Errorf("storages of node %s: unexpected response %v", node, body)
+	}
+	out := make([]StorageSummary, 0, len(rows))
+	for _, item := range rows {
+		row, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		out = append(out, StorageSummary{
+			Name:    asString(row["storage"]),
+			Type:    asString(row["type"]),
+			Content: asString(row["content"]),
+			Active:  asBool(row["active"]),
+			Enabled: asBool(row["enabled"]),
+			Shared:  asBool(row["shared"]),
+			Used:    uint64(asFloat(row["used"])),
+			Total:   uint64(asFloat(row["total"])),
+			Avail:   uint64(asFloat(row["avail"])),
+		})
+	}
+	return out, nil
 }
 
 func (t *telmateClient) StorageContent(ctx context.Context, node, storage, content string) ([]StorageVolume, error) {
@@ -483,10 +521,8 @@ func (t *telmateClient) StorageContent(ctx context.Context, node, storage, conte
 	}
 	body, err := t.raw().Get(ctx, path)
 	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return nil, fmt.Errorf("failed to list content of storage %s on %s: %w", storage, node, err)
+		return nil, readError(ctx, fmt.Sprintf("content of storage %s on %s", storage, node),
+			"Datastore.Audit on /storage/"+storage, err)
 	}
 	if body["data"] == nil {
 		return nil, nil
