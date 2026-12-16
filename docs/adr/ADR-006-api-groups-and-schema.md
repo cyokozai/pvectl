@@ -74,6 +74,10 @@ Ansible が `proxmox_disk` / `proxmox_nic` を VM と別モジュールにして
 
 未実装の動詞は「この kind は apply に対応していません」と明示的に失敗する。
 
+**追記（2026-12-16、#73）**: 読み取り専用の kind として `Node` と `Storage` を登録した。どちらも spec を持たず（ADR-005）、`Applier` も `Deleter` も実装しない。`Applier` と `Deleter` のどちらも持たない kind には、未対応の動詞のエラーに「kind Node is read-only」と理由を足す。`get -o yaml` の出力を `apply` に流した利用者が、失敗の理由まで読めるようにするためである。
+
+ストレージは設定こそクラスタ全体のものだが、各ノードから見え、同じ名前が複数のノードにある。そこで 1 オブジェクトを（ノード, ストレージ）の組にし、任意の能力 `MultiGetter`（`GetAll`）を足した。`get storage local` は同じ名前の全ノードの行を出す。あわせて `ReadOptions.Table` を足した。表の出力（既定と `-o wide`）でだけ、読めなかったノードを理由のセル（`<offline>` `<forbidden>` `<error>`）の行で示せる。`-o yaml` / `json` / `name` にはその行を置く場所が無いので、読み取りを拒んだノードがあれば失敗する。
+
 ### 6. clone と完全宣言は排他にする
 
 先行例はいずれも「同じ型に clone と完全宣言を同居させられない」と判断している。

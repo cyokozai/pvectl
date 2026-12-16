@@ -37,6 +37,7 @@ func newGetCmd(f *cliopt.Factory, reg *resource.Registry) *cobra.Command {
 			opts := resource.ReadOptions{
 				Detail:        format == printer.FormatWide || format == printer.FormatYAML || format == printer.FormatJSON,
 				RequireConfig: format == printer.FormatYAML || format == printer.FormatJSON,
+				Table:         format == printer.FormatTable || format == printer.FormatWide,
 			}
 			var objs []printer.Object
 			if len(args) == 1 {
@@ -48,16 +49,29 @@ func newGetCmd(f *cliopt.Factory, reg *resource.Registry) *cobra.Command {
 				// Names are read in parallel (#96) and printed in the
 				// order given; the first failing name, in that order,
 				// fails the command as before.
+				//
+				// A kind whose names repeat across nodes (Storage) returns
+				// every object with the name; they print in its order.
 				names := args[1:]
-				objs = make([]printer.Object, len(names))
+				found := make([][]printer.Object, len(names))
 				errs := make([]error, len(names))
+				multi, isMulti := h.(resource.MultiGetter)
 				resource.ForEach(cmd.Context(), len(names), opts.Concurrency, func(ctx context.Context, i int) {
-					objs[i], errs[i] = h.Get(ctx, client, names[i], opts)
+					if isMulti {
+						found[i], errs[i] = multi.GetAll(ctx, client, names[i], opts)
+						return
+					}
+					var obj printer.Object
+					obj, errs[i] = h.Get(ctx, client, names[i], opts)
+					found[i] = []printer.Object{obj}
 				})
 				for _, err := range errs {
 					if err != nil {
 						return err
 					}
+				}
+				for _, group := range found {
+					objs = append(objs, group...)
 				}
 			}
 			return printer.Print(cmd.OutOrStdout(), format, objs, h.Columns(format == printer.FormatWide))

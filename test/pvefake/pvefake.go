@@ -120,7 +120,7 @@ type Server struct {
 	agentError   string
 
 	// nodes is what GET /nodes reports, in AddNode order.
-	nodes []nodeRow
+	nodes []Node
 
 	// volumes holds storage content per "node/storage".
 	volumes   map[string][]Volume
@@ -283,8 +283,12 @@ var (
 	rxDiskKey = regexp.MustCompile(`^((scsi|virtio|sata|ide)\d+|rootfs|mp\d+)$`)
 )
 
+// Node endpoints (#73: the read-only Node kind).
+var rxNodeNet = regexp.MustCompile(`^/api2/json/nodes/([^/]+)/network$`)
+
 // Storage endpoints (M2: LXC os templates).
 var (
+	rxStList     = regexp.MustCompile(`^/api2/json/nodes/([^/]+)/storage$`)
 	rxStContent  = regexp.MustCompile(`^/api2/json/nodes/([^/]+)/storage/([^/]+)/content$`)
 	rxStDownload = regexp.MustCompile(`^/api2/json/nodes/([^/]+)/storage/([^/]+)/download-url$`)
 )
@@ -353,6 +357,10 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		s.handleCreate(w, r)
 	case rxGuest.MatchString(path) && r.Method == http.MethodDelete:
 		s.handleDelete(w, r)
+	case rxNodeNet.MatchString(path) && r.Method == http.MethodGet:
+		s.handleNodeNetwork(w, r)
+	case rxStList.MatchString(path) && r.Method == http.MethodGet:
+		s.handleStorageList(w, r)
 	case rxStContent.MatchString(path) && r.Method == http.MethodGet:
 		s.handleStorageContent(w, r)
 	case rxStDownload.MatchString(path) && r.Method == http.MethodPost:
@@ -884,17 +892,74 @@ func nameKey(typ string) string {
 	return "name"
 }
 
-type nodeRow struct {
-	name   string
-	status string
+// Node is one cluster node as the fake holds it: what GET /nodes
+// reports, and what the node's own endpoints answer.
+type Node struct {
+	Name   string
+	Status string // online | offline | unknown
+	// Load, reported by GET /nodes for an online node only, as Proxmox
+	// VE does.
+	CPU    float64 // fraction of MaxCPU
+	MaxCPU int
+	Mem    uint64 // bytes
+	MaxMem uint64 // bytes
+	Uptime int64  // seconds
+	// Bridges is what GET /nodes/{node}/network?type=any_bridge answers.
+	Bridges []Bridge
+	// NetworkDenied answers that read with HTTP 403, as Proxmox VE does
+	// for a token without Sys.Audit on the node.
+	NetworkDenied bool
+	// Storages is what GET /nodes/{node}/storage answers. Their content
+	// is seeded with AddVolume.
+	Storages []Storage
+	// StorageDenied answers GET /nodes/{node}/storage with HTTP 403.
+	StorageDenied bool
+}
+
+// Storage is one storage as a node sees it.
+type Storage struct {
+	Name    string
+	Type    string // dir | lvmthin | zfspool | nfs ...
+	Content string // comma list: iso,vztmpl,images,rootdir,backup ...
+	Shared  bool
+	// Disabled is disabled in the storage config: neither enabled nor
+	// active. Inactive is enabled but not reachable from the node.
+	Disabled bool
+	Inactive bool
+	Used     uint64
+	Total    uint64
+	Avail    uint64
+	// ContentDenied answers the content listing with HTTP 403, as
+	// Proxmox VE does for a token without Datastore.Audit on it.
+	ContentDenied bool
+}
+
+// Bridge is one Linux or OVS bridge on a node.
+type Bridge struct {
+	Name   string
+	Type   string // bridge | OVSBridge
+	CIDR   string
+	CIDR6  string
+	Active bool
 }
 
 // AddNode registers a cluster node for GET /nodes. Nothing else in the
 // fake checks node names.
 func (s *Server) AddNode(name, status string) {
+	s.PutNode(Node{Name: name, Status: status})
+}
+
+// PutNode adds a node, or replaces the one with the same name.
+func (s *Server) PutNode(n Node) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.nodes = append(s.nodes, nodeRow{name: name, status: status})
+	for i := range s.nodes {
+		if s.nodes[i].Name == n.Name {
+			s.nodes[i] = n
+			return
+		}
+	}
+	s.nodes = append(s.nodes, n)
 }
 
 func (s *Server) handleNodes(w http.ResponseWriter) {
@@ -902,9 +967,121 @@ func (s *Server) handleNodes(w http.ResponseWriter) {
 	defer s.mu.Unlock()
 	list := make([]any, 0, len(s.nodes))
 	for _, n := range s.nodes {
-		list = append(list, map[string]any{"node": n.name, "status": n.status, "type": "node"})
+		row := map[string]any{"node": n.Name, "status": n.Status, "type": "node", "id": "node/" + n.Name}
+		if n.Status == "online" {
+			row["cpu"] = n.CPU
+			row["maxcpu"] = float64(n.MaxCPU)
+			row["mem"] = float64(n.Mem)
+			row["maxmem"] = float64(n.MaxMem)
+			row["uptime"] = float64(n.Uptime)
+		}
+		list = append(list, row)
 	}
 	writeData(w, list)
+}
+
+// node returns a copy of the named node, answering for the caller when
+// a real cluster would refuse: an unknown name, or an offline node the
+// API cannot proxy to.
+func (s *Server) node(w http.ResponseWriter, name string) (Node, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, n := range s.nodes {
+		if n.Name != name {
+			continue
+		}
+		if n.Status != "online" {
+			writeAPIErrorStatus(w, 595, fmt.Sprintf("no route to host (node %s is %s)", name, n.Status))
+			return Node{}, false
+		}
+		return n, true
+	}
+	writeAPIError(w, fmt.Sprintf("hostname lookup '%s' failed - failed to get address info for: %s", name, name))
+	return Node{}, false
+}
+
+func (s *Server) handleNodeNetwork(w http.ResponseWriter, r *http.Request) {
+	m := rxNodeNet.FindStringSubmatch(r.URL.Path)
+	n, ok := s.node(w, m[1])
+	if !ok {
+		return
+	}
+	if n.NetworkDenied {
+		writeForbidden(w)
+		return
+	}
+	typ := r.URL.Query().Get("type")
+	list := []any{}
+	for _, b := range n.Bridges {
+		if typ != "" && typ != "any_bridge" && typ != b.Type {
+			continue
+		}
+		row := map[string]any{"iface": b.Name, "type": b.Type, "active": boolInt(b.Active)}
+		if b.CIDR != "" {
+			row["cidr"] = b.CIDR
+		}
+		if b.CIDR6 != "" {
+			row["cidr6"] = b.CIDR6
+		}
+		list = append(list, row)
+	}
+	writeData(w, list)
+}
+
+func (s *Server) handleStorageList(w http.ResponseWriter, r *http.Request) {
+	m := rxStList.FindStringSubmatch(r.URL.Path)
+	n, ok := s.node(w, m[1])
+	if !ok {
+		return
+	}
+	if n.StorageDenied {
+		writeForbidden(w)
+		return
+	}
+	list := []any{}
+	for _, st := range n.Storages {
+		row := map[string]any{
+			"storage": st.Name,
+			"type":    st.Type,
+			"content": st.Content,
+			"shared":  boolInt(st.Shared),
+			"enabled": boolInt(!st.Disabled),
+			"active":  boolInt(!st.Disabled && !st.Inactive),
+		}
+		if !st.Disabled && !st.Inactive {
+			row["used"] = float64(st.Used)
+			row["total"] = float64(st.Total)
+			row["avail"] = float64(st.Avail)
+		}
+		list = append(list, row)
+	}
+	writeData(w, list)
+}
+
+// contentDenied reports whether the node's storage refuses its content
+// listing. A node the fake does not know refuses nothing, so tests that
+// only seed volumes keep working.
+func (s *Server) contentDenied(node, storage string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, n := range s.nodes {
+		if n.Name != node {
+			continue
+		}
+		for _, st := range n.Storages {
+			if st.Name == storage {
+				return st.ContentDenied
+			}
+		}
+	}
+	return false
+}
+
+func boolInt(b bool) float64 {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 // AddVolume seeds a volume into a node's storage.
@@ -928,6 +1105,10 @@ func (s *Server) Downloads() []map[string]any {
 func (s *Server) handleStorageContent(w http.ResponseWriter, r *http.Request) {
 	m := rxStContent.FindStringSubmatch(r.URL.Path)
 	content := r.URL.Query().Get("content")
+	if s.contentDenied(m[1], m[2]) {
+		writeForbidden(w)
+		return
+	}
 
 	s.mu.Lock()
 	list := []any{}

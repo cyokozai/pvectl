@@ -68,10 +68,40 @@ type StorageVolume struct {
 	Size    uint64
 }
 
-// NodeSummary is one row of /nodes.
+// StorageSummary is one row of /nodes/{node}/storage: a storage as
+// that node sees it. The sizes are reported for an active storage only.
+type StorageSummary struct {
+	Name    string
+	Type    string // dir | lvmthin | zfspool | nfs | cephfs ...
+	Content string // comma list as Proxmox VE writes it: iso,vztmpl,...
+	Active  bool
+	Enabled bool
+	Shared  bool
+	Used    uint64
+	Total   uint64
+	Avail   uint64
+}
+
+// NodeSummary is one row of /nodes. The load fields are reported for
+// an online node only; an offline one leaves them zero.
 type NodeSummary struct {
 	Name   string
-	Status string // online | offline | unknown
+	Status string  // online | offline | unknown
+	CPU    float64 // current usage fraction
+	MaxCPU int
+	Mem    uint64
+	MaxMem uint64
+	Uptime int64
+}
+
+// NodeInterface is one row of /nodes/{node}/network: an interface as
+// the node's network config describes it.
+type NodeInterface struct {
+	Name   string
+	Type   string // bridge | OVSBridge | eth | bond | vlan ...
+	CIDR   string
+	CIDR6  string
+	Active bool
 }
 
 // GuestRef identifies a guest precisely enough to build API paths.
@@ -137,8 +167,12 @@ type Client interface {
 	// (PUT /nodes/{node}/lxc/{vmid}/config)
 	UpdateLxcConfig(ctx context.Context, ref *GuestRef, params map[string]any) error
 
+	// ListStorage returns the storages a node sees. A refused read
+	// matches ErrForbidden. (GET /nodes/{node}/storage)
+	ListStorage(ctx context.Context, node string) ([]StorageSummary, error)
 	// StorageContent lists volumes on a storage, filtered by content type
-	// ("vztmpl" etc.). (GET /nodes/{node}/storage/{storage}/content?content=...)
+	// ("vztmpl" etc., "" for all). A refused read matches ErrForbidden.
+	// (GET /nodes/{node}/storage/{storage}/content?content=...)
 	StorageContent(ctx context.Context, node, storage, content string) ([]StorageVolume, error)
 	// DownloadURL asks the node to download a file into the storage and
 	// waits for the task. params take the raw endpoint keys: content,
@@ -177,6 +211,10 @@ type Client interface {
 
 	// ListNodes returns the cluster's nodes. (GET /nodes)
 	ListNodes(ctx context.Context) ([]NodeSummary, error)
+	// NodeNetwork returns a node's interfaces of one type, e.g.
+	// "any_bridge" ("" for all). A refused read matches ErrForbidden.
+	// (GET /nodes/{node}/network?type=...)
+	NodeNetwork(ctx context.Context, node, ifaceType string) ([]NodeInterface, error)
 
 	// NextID asks the cluster for the next free vmid.
 	NextID(ctx context.Context) (int, error)

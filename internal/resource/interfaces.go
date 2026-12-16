@@ -33,6 +33,12 @@ type ReadOptions struct {
 	// Concurrency bounds the parallel per-guest reads. Zero means
 	// DefaultConcurrency.
 	Concurrency int
+	// Table is set by the table outputs (the default and -o wide). A
+	// handler may then show a part of the cluster it could not read as a
+	// row that names the reason (a node whose storages were refused);
+	// -o name, yaml and json have no place for such a row and fail
+	// instead.
+	Table bool
 }
 
 // DryRunMode selects how much of an apply actually happens.
@@ -91,6 +97,14 @@ type Handler interface {
 	Get(ctx context.Context, c api.Client, name string, opts ReadOptions) (printer.Object, error)
 	List(ctx context.Context, c api.Client, opts ReadOptions) ([]printer.Object, error)
 	Describe(ctx context.Context, c api.Client, name string, w io.Writer) error
+}
+
+// MultiGetter is implemented by kinds whose name is not unique in the
+// cluster: a storage is seen, under one name, by every node that has it.
+// "pvectl get KIND NAME" then prints every object with that name
+// instead of the one Get returns.
+type MultiGetter interface {
+	GetAll(ctx context.Context, c api.Client, name string, opts ReadOptions) ([]printer.Object, error)
 }
 
 // Applier is implemented by kinds that can be declared in a manifest,
