@@ -20,7 +20,7 @@ const (
 	alpineTmpl = "local:vztmpl/alpine-3.20-default_20240908_amd64.tar.xz"
 )
 
-var forbidden = fmt.Errorf("%w: reading storages of node pve4", api.ErrForbidden)
+var errForbidden = fmt.Errorf("%w: reading storages of node pve4", api.ErrForbidden)
 
 func seededFake() *apitest.Fake {
 	f := &apitest.Fake{
@@ -43,7 +43,7 @@ func seededFake() *apitest.Fake {
 		},
 		StorageErr: map[string]error{
 			"pve3": errors.New("must not be asked: offline"),
-			"pve4": forbidden,
+			"pve4": errForbidden,
 		},
 		ContentErr: map[string]error{
 			"pve1/nfs": fmt.Errorf("%w: reading content of storage nfs on pve1", api.ErrForbidden),
