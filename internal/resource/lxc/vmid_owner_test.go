@@ -2,9 +2,12 @@ package lxc
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/cyokozai/pvectl/internal/api"
+	"github.com/cyokozai/pvectl/internal/api/apitest"
 	"github.com/cyokozai/pvectl/internal/resource"
 )
 
@@ -64,5 +67,89 @@ func TestApplyVMIDOwnedByOtherGuest(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// configReads counts LxcConfig calls, to show when resolving a pinned
+// vmid reads the container's config.
+type configReads struct {
+	*apitest.Fake
+	lxc int
+}
+
+func (c *configReads) LxcConfig(ctx context.Context, ref *api.GuestRef) (map[string]any, error) {
+	c.lxc++
+	return c.Fake.LxcConfig(ctx, ref)
+}
+
+// freshFake is templateFake right after vmid 200 was created: pvestatd
+// has not refreshed /cluster/resources yet, so the row has no name.
+func freshFake(hostname string) *apitest.Fake {
+	f := templateFake()
+	f.GuestList[0].Name = ""
+	f.Configs[200]["hostname"] = hostname
+	return f
+}
+
+// A container created seconds ago has an empty name in
+// /cluster/resources. The owner check reads the hostname from the
+// container's config instead (#111).
+func TestApplyVMIDOwnerFreshContainer(t *testing.T) {
+	doc := existing(2, "8G")
+	t.Run("config hostname matches/apply", func(t *testing.T) {
+		f := freshFake("web-01")
+		if _, err := apply(t, f, doc, resource.DryRunNone); err != nil {
+			t.Fatalf("Apply() error = %v, want the fresh container to be updated", err)
+		}
+		if len(f.LxcCreates) != 0 {
+			t.Errorf("creates = %+v, want none", f.LxcCreates)
+		}
+	})
+	t.Run("config hostname matches/diff", func(t *testing.T) {
+		if _, err := NewHandler().Diff(context.Background(), freshFake("web-01"), manifest(t, doc)); err != nil {
+			t.Fatalf("Diff() error = %v", err)
+		}
+	})
+	for _, other := range []string{"db-2", ""} {
+		t.Run("config hostname "+strconv.Quote(other)+"/apply", func(t *testing.T) {
+			f := freshFake(other)
+			_, err := apply(t, f, doc, resource.DryRunNone)
+			if err == nil {
+				t.Fatal("Apply() error = nil, want the vmid rejected as another container's")
+			}
+			for _, w := range []string{"spec.vmid", "200", strconv.Quote(other)} {
+				if !strings.Contains(err.Error(), w) {
+					t.Errorf("error %q does not mention %s", err, w)
+				}
+			}
+			writes := len(f.LxcUpdates) + len(f.LxcCreates) + len(f.Raws) + len(f.Starts) + len(f.Stops)
+			if writes != 0 {
+				t.Errorf("no writes expected: lxcUpdates=%+v raws=%+v", f.LxcUpdates, f.Raws)
+			}
+		})
+	}
+}
+
+// Resolving a pinned vmid reads the config only when the cluster row
+// has no name.
+func TestResolveRefReadsConfigOnlyForNamelessRow(t *testing.T) {
+	h := NewHandler()
+	vmid := 200
+	spec := &Spec{VMID: &vmid}
+
+	named := &configReads{Fake: templateFake()}
+	if _, err := h.resolveRef(context.Background(), named, "web-01", spec); err != nil {
+		t.Fatal(err)
+	}
+	if named.lxc != 0 {
+		t.Errorf("config reads for a named row = %d, want 0", named.lxc)
+	}
+
+	fresh := &configReads{Fake: freshFake("web-01")}
+	if _, err := h.resolveRef(context.Background(), fresh, "web-01", spec); err != nil {
+		t.Fatal(err)
+	}
+	if fresh.lxc != 1 {
+		t.Errorf("config reads for a nameless row = %d, want 1", fresh.lxc)
 	}
 }

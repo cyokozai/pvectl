@@ -211,7 +211,18 @@ func (h *Handler) Delete(ctx context.Context, c api.Client, name string) error {
 	if err != nil {
 		return err
 	}
-	return c.DeleteGuest(ctx, summaryRef(summary))
+	ref := summaryRef(summary)
+	// PVE refuses to destroy a running VM with a bare 500; say how to
+	// get past it instead (#112). status/current, not the cluster row,
+	// which lags behind a recent start or stop (#109).
+	status, err := c.GuestStatus(ctx, ref)
+	if err != nil {
+		return err
+	}
+	if status == "running" {
+		return fmt.Errorf("virtualmachine %q is running — stop it first (pvectl stop vm %s)", name, name)
+	}
+	return c.DeleteGuest(ctx, ref)
 }
 
 // Start implements resource.Starter.
@@ -357,6 +368,13 @@ func (h *Handler) resolveRef(ctx context.Context, c api.Client, name string, spe
 		// needed: an update sends name, so a vmid owned by a differently
 		// named guest would rename that guest (#82).
 		owner, err := h.summaryByID(ctx, c, *spec.VMID)
+		if err == nil {
+			// A config read failure is returned as it is: ErrNotFound
+			// here must not fall through to the create branch below.
+			if owner, err = nameFromConfig(ctx, c, owner); err != nil {
+				return nil, err
+			}
+		}
 		switch {
 		case err == nil:
 			if err := checkVMIDOwner(name, *spec.VMID, owner); err != nil {
@@ -498,6 +516,24 @@ func describeNetworks(p func(string, ...any), vm *VM) {
 			p("  %s:\t%s %s", ifc.Name, ifc.MACAddress, strings.Join(ifc.IPAddresses, " "))
 		}
 	}
+}
+
+// nameFromConfig fills in the name of a VM whose cluster row has none.
+// pvestatd refreshes /cluster/resources only every few seconds, so a
+// VM created moments ago is listed without a name; its config already
+// carries it (#111). Rows that have a name, and guests of another kind,
+// are returned as they are, without the extra GET.
+func nameFromConfig(ctx context.Context, c api.Client, owner *api.GuestSummary) (*api.GuestSummary, error) {
+	if owner.Name != "" || owner.Type != "qemu" {
+		return owner, nil
+	}
+	cfg, err := c.QemuConfig(ctx, summaryRef(owner))
+	if err != nil {
+		return nil, err
+	}
+	named := *owner
+	named.Name, _ = cfg["name"].(string)
+	return &named, nil
 }
 
 // checkVMIDOwner rejects a pinned vmid that belongs to a different

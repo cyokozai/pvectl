@@ -266,6 +266,13 @@ func (h *Handler) resolveRef(ctx context.Context, c api.Client, name string, spe
 		// needed: an update sends hostname, so a vmid owned by a
 		// differently named guest would rename that guest (#82).
 		owner, err := summaryByID(ctx, c, *spec.VMID)
+		if err == nil {
+			// A config read failure is returned as it is: ErrNotFound
+			// here must not fall through to the create branch below.
+			if owner, err = nameFromConfig(ctx, c, owner); err != nil {
+				return nil, err
+			}
+		}
 		switch {
 		case err == nil:
 			if err := checkVMIDOwner(name, *spec.VMID, owner); err != nil {
@@ -325,6 +332,25 @@ func (h *Handler) Diff(ctx context.Context, c api.Client, obj *runtime.Unstructu
 	}
 	d := diff.Compute(current, desired, NormalizeRules(desired))
 	return &d, nil
+}
+
+// nameFromConfig fills in the name of a container whose cluster row
+// has none. pvestatd refreshes /cluster/resources only every few
+// seconds, so a container created moments ago is listed without a
+// name; its config already carries the hostname (#111). Rows that have
+// a name, and guests of another kind, are returned as they are,
+// without the extra GET.
+func nameFromConfig(ctx context.Context, c api.Client, owner *api.GuestSummary) (*api.GuestSummary, error) {
+	if owner.Name != "" || owner.Type != "lxc" {
+		return owner, nil
+	}
+	cfg, err := c.LxcConfig(ctx, refOf(owner))
+	if err != nil {
+		return nil, err
+	}
+	named := *owner
+	named.Name, _ = cfg["hostname"].(string)
+	return &named, nil
 }
 
 // checkVMIDOwner rejects a pinned vmid that belongs to a different
