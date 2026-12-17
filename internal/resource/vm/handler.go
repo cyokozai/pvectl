@@ -330,6 +330,11 @@ func (h *Handler) findQemu(ctx context.Context, c api.Client, name string) (*api
 			qemuMatches = append(qemuMatches, g)
 		}
 	}
+	if len(qemuMatches) == 0 {
+		if qemuMatches, err = namelessByConfig(ctx, c, guests, name); err != nil {
+			return nil, err
+		}
+	}
 	log := verbose.FromContext(ctx)
 	switch {
 	case len(qemuMatches) == 1:
@@ -534,6 +539,31 @@ func nameFromConfig(ctx context.Context, c api.Client, owner *api.GuestSummary) 
 	named := *owner
 	named.Name, _ = cfg["name"].(string)
 	return &named, nil
+}
+
+// namelessByConfig returns the qemu guests whose cluster row has no
+// name yet but whose config names them name. A VM created moments ago
+// is listed without a name until pvestatd catches up (#116), so a
+// lookup by name that matched no row asks the nameless rows' configs.
+// A row whose guest is gone by the time its config is read is skipped.
+func namelessByConfig(ctx context.Context, c api.Client, guests []api.GuestSummary, name string) ([]api.GuestSummary, error) {
+	var matches []api.GuestSummary
+	for i := range guests {
+		if guests[i].Name != "" || guests[i].Type != "qemu" {
+			continue
+		}
+		named, err := nameFromConfig(ctx, c, &guests[i])
+		switch {
+		case errors.Is(err, api.ErrNotFound):
+			continue
+		case err != nil:
+			return nil, err
+		}
+		if named.Name == name {
+			matches = append(matches, *named)
+		}
+	}
+	return matches, nil
 }
 
 // checkVMIDOwner rejects a pinned vmid that belongs to a different
