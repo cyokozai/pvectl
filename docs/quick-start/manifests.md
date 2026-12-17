@@ -131,6 +131,11 @@ reports `configured` when it moves the VM; `unchanged` means the config *and*
 the power state already match. `--dry-run=server` reports the transition
 without performing it.
 
+With `Always` or `Halted`, apply reads the power state from the guest's
+`status/current`, not from `/cluster/resources`: the cluster list lags a few
+seconds behind a start or stop, so an apply right after `pvectl stop` would
+otherwise see the old state. `Manual` reads nothing extra.
+
 `get -o yaml` writes the live `onboot` as an explicit `startOnBoot` (`true` for
 `onboot=1`, `false` otherwise) and never writes `runStrategy`. Replaying
 exported output therefore neither starts nor stops anything: a VM with

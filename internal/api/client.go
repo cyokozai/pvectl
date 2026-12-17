@@ -186,6 +186,12 @@ type Client interface {
 	StartGuest(ctx context.Context, ref *GuestRef) error
 	// StopGuest force-stops a guest and waits for the task.
 	StopGuest(ctx context.Context, ref *GuestRef) error
+	// GuestStatus returns a guest's power state ("running", "stopped")
+	// as the node sees it now. (GET /nodes/{node}/{qemu|lxc}/{vmid}/status/current)
+	// ListGuests carries a status too, but /cluster/resources is
+	// refreshed by pvestatd only every few seconds, so right after a
+	// start or stop it still reports the old state (#109).
+	GuestStatus(ctx context.Context, ref *GuestRef) (string, error)
 
 	// MigrateGuest moves a guest to the target node and waits for the
 	// task. online selects live migration for a running guest.

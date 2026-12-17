@@ -197,10 +197,11 @@ func (h *Handler) applyUpdate(ctx context.Context, c api.Client, name string, sp
 			name, ref.Node, spec.TargetNode)
 	}
 
-	// The cluster row carries the pool and the power state, neither of
-	// which GuestRef knows. Fetched once, only when something needs it.
+	// The cluster row carries the pool, which GuestRef does not know.
+	// Fetched only when the manifest declares one. The power state is
+	// not taken from it: see plannedPower.
 	var summary *api.GuestSummary
-	if spec.Pool != "" || wantsPowerConvergence(spec.RunStrategy) {
+	if spec.Pool != "" {
 		var err error
 		if summary, err = summaryByID(ctx, c, ref.VMID); err != nil {
 			return nil, err
@@ -221,7 +222,10 @@ func (h *Handler) applyUpdate(ctx context.Context, c api.Client, name string, sp
 	// The power state is part of the desired state, so an otherwise
 	// identical config still counts as a change when runStrategy asks
 	// for a transition.
-	power := plannedPowerFor(spec.RunStrategy, summary)
+	power, err := plannedPower(ctx, c, spec, ref)
+	if err != nil {
+		return nil, err
+	}
 	if d.Empty() && power == powerNone {
 		return &resource.ApplyResult{Action: resource.ActionUnchanged, Name: name, Warnings: warnings}, nil
 	}

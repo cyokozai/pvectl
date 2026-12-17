@@ -212,10 +212,11 @@ func (h *Handler) applyUpdate(ctx context.Context, c api.Client, name string, sp
 			name, ref.Node, spec.TargetNode)
 	}
 
-	// The cluster row carries the pool and the power state, neither of
-	// which GuestRef knows. Fetched once, only when something needs it.
+	// The cluster row carries the pool, which GuestRef does not know.
+	// Fetched only when the manifest declares one. The power state is
+	// not taken from it: see plannedPower.
 	var summary *api.GuestSummary
-	if spec.Pool != "" || wantsPowerConvergence(spec.RunStrategy) {
+	if spec.Pool != "" {
 		var err error
 		if summary, err = h.summaryByID(ctx, c, ref.VMID); err != nil {
 			return nil, err
@@ -235,7 +236,10 @@ func (h *Handler) applyUpdate(ctx context.Context, c api.Client, name string, sp
 	// The power state is part of the desired state, so an otherwise
 	// identical config still counts as a change when runStrategy asks
 	// for a transition.
-	power := plannedPowerFor(spec.RunStrategy, summary)
+	power, err := h.plannedPower(ctx, c, spec, ref)
+	if err != nil {
+		return nil, err
+	}
 	if d.Empty() && power == powerNone {
 		return &resource.ApplyResult{Action: resource.ActionUnchanged, Name: name, Warnings: warnings}, nil
 	}
@@ -284,13 +288,12 @@ func wantsPowerConvergence(s RunStrategy) bool {
 }
 
 // plannedPowerFor reports the transition runStrategy wants given the
-// live cluster row. A nil summary means nothing was read, which only
-// happens when no strategy asked for convergence.
-func plannedPowerFor(s RunStrategy, summary *api.GuestSummary) powerAction {
-	if summary == nil || !wantsPowerConvergence(s) {
+// live power state (status/current's "status").
+func plannedPowerFor(s RunStrategy, status string) powerAction {
+	if !wantsPowerConvergence(s) {
 		return powerNone
 	}
-	running := summary.Status == "running"
+	running := status == "running"
 	switch {
 	case s == RunStrategyAlways && !running:
 		return powerStart
@@ -302,16 +305,20 @@ func plannedPowerFor(s RunStrategy, summary *api.GuestSummary) powerAction {
 }
 
 // plannedPower reads the live power state and reports the transition
-// spec.runStrategy wants.
+// spec.runStrategy wants. The state comes from status/current, not the
+// cluster row: /cluster/resources is refreshed by pvestatd only every
+// few seconds, so right after a start or stop it still reports the old
+// state and apply would answer "unchanged" (#109). Manual and an
+// undeclared runStrategy read nothing.
 func (h *Handler) plannedPower(ctx context.Context, c api.Client, spec *Spec, ref *api.GuestRef) (powerAction, error) {
 	if !wantsPowerConvergence(spec.RunStrategy) {
 		return powerNone, nil
 	}
-	summary, err := h.summaryByID(ctx, c, ref.VMID)
+	status, err := c.GuestStatus(ctx, ref)
 	if err != nil {
 		return powerNone, err
 	}
-	return plannedPowerFor(spec.RunStrategy, summary), nil
+	return plannedPowerFor(spec.RunStrategy, status), nil
 }
 
 // checkCreateOnly rejects create-only fields whose declared value does
@@ -357,8 +364,8 @@ func (h *Handler) reconcilePower(ctx context.Context, c api.Client, spec *Spec, 
 	return true, h.applyPower(ctx, c, action, ref)
 }
 
-// summaryByID returns the cluster-level row for a vmid. GuestRef alone
-// carries no power state, and api.Client has no per-guest status call.
+// summaryByID returns the cluster-level row for a vmid: the pool, which
+// GuestRef alone does not carry.
 func (h *Handler) summaryByID(ctx context.Context, c api.Client, vmid int) (*api.GuestSummary, error) {
 	guests, err := c.ListGuests(ctx)
 	if err != nil {

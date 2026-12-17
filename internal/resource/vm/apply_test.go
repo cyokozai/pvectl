@@ -2,6 +2,7 @@ package vm
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -482,6 +483,62 @@ func TestApplyRunStrategy(t *testing.T) {
 		}
 		if res.Action != resource.ActionConfigured {
 			t.Errorf("Action = %v", res.Action)
+		}
+	})
+
+	// The cluster row lags behind a start or stop by a few seconds
+	// (pvestatd), so runStrategy reads the live status/current (#109).
+	t.Run("Always reads the live state, not the lagging cluster row", func(t *testing.T) {
+		f := seededFake()
+		f.LiveStatus = map[int]string{100: "stopped"} // cluster row still says running
+		res, err := apply(t, f, existingVMManifest, resource.ApplyOptions{})
+		if err != nil {
+			t.Fatalf("Apply() error = %v", err)
+		}
+		if len(f.Starts) != 1 || f.Starts[0].VMID != 100 {
+			t.Fatalf("Starts = %+v, want one start of vmid 100", f.Starts)
+		}
+		if res.Action != resource.ActionConfigured {
+			t.Errorf("Action = %v, want configured", res.Action)
+		}
+	})
+
+	t.Run("Halted reads the live state, not the lagging cluster row", func(t *testing.T) {
+		f := seededFake()
+		f.GuestList[0].Status = "stopped"
+		f.LiveStatus = map[int]string{100: "running"} // cluster row still says stopped
+		res, err := apply(t, f, halted, resource.ApplyOptions{})
+		if err != nil {
+			t.Fatalf("Apply() error = %v", err)
+		}
+		if len(f.Stops) != 1 || f.Stops[0].VMID != 100 {
+			t.Fatalf("Stops = %+v, want one stop of vmid 100", f.Stops)
+		}
+		if res.Action != resource.ActionConfigured {
+			t.Errorf("Action = %v, want configured", res.Action)
+		}
+	})
+
+	t.Run("Manual and omitted do not read status/current", func(t *testing.T) {
+		for label, doc := range map[string]string{"explicit": manual, "omitted": undeclared} {
+			f := seededFake()
+			if _, err := apply(t, f, doc, resource.ApplyOptions{}); err != nil {
+				t.Fatalf("%s: Apply() error = %v", label, err)
+			}
+			if len(f.StatusReads) != 0 {
+				t.Errorf("%s: status/current reads = %+v, want none", label, f.StatusReads)
+			}
+		}
+	})
+
+	t.Run("a failed status/current read fails the apply", func(t *testing.T) {
+		f := seededFake()
+		f.Err = map[string]error{"GuestStatus": errors.New("boom")}
+		if _, err := apply(t, f, existingVMManifest, resource.ApplyOptions{}); err == nil || !strings.Contains(err.Error(), "boom") {
+			t.Fatalf("Apply() error = %v, want the status read failure", err)
+		}
+		if len(f.Starts)+len(f.Stops)+len(f.Updates) != 0 {
+			t.Errorf("writes after a failed read: %+v %+v %+v", f.Starts, f.Stops, f.Updates)
 		}
 	})
 

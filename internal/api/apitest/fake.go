@@ -111,6 +111,13 @@ type Fake struct {
 	Downloads  []DownloadCall
 	Volumes    map[string][]api.StorageVolume
 
+	// LiveStatus is what GuestStatus (status/current) reports per vmid,
+	// overriding the GuestList row. Setting it apart from the row models
+	// the cluster list lagging behind a start or stop (pvestatd).
+	// StatusReads records every GuestStatus call.
+	LiveStatus  map[int]string
+	StatusReads []api.GuestRef
+
 	// Interfaces is what GuestInterfaces reports per vmid, and
 	// InterfacesErr the failure it reports instead.
 	Interfaces    map[int][]api.GuestInterface
@@ -297,6 +304,23 @@ func (f *Fake) StopGuest(ctx context.Context, ref *api.GuestRef) error {
 	return nil
 }
 
+// GuestStatus reports LiveStatus when set, else the GuestList row.
+func (f *Fake) GuestStatus(ctx context.Context, ref *api.GuestRef) (string, error) {
+	f.StatusReads = append(f.StatusReads, *ref)
+	if err := f.fail("GuestStatus"); err != nil {
+		return "", err
+	}
+	if s, ok := f.LiveStatus[ref.VMID]; ok {
+		return s, nil
+	}
+	for _, g := range f.GuestList {
+		if g.VMID == ref.VMID {
+			return g.Status, nil
+		}
+	}
+	return "", fmt.Errorf("guest %d: %w", ref.VMID, api.ErrNotFound)
+}
+
 func (f *Fake) MigrateGuest(ctx context.Context, ref *api.GuestRef, target string, online bool) error {
 	if err := f.fail("MigrateGuest"); err != nil {
 		return err
@@ -363,6 +387,9 @@ func (f *Fake) NextID(context.Context) (int, error) {
 func (f *Fake) Raw() api.RawClient { return fakeRaw{f} }
 
 func (f *Fake) setStatus(vmid int, status string) {
+	if _, ok := f.LiveStatus[vmid]; ok {
+		f.LiveStatus[vmid] = status
+	}
 	for i := range f.GuestList {
 		if f.GuestList[i].VMID == vmid {
 			f.GuestList[i].Status = status

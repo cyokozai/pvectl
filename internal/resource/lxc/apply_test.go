@@ -399,6 +399,63 @@ func TestApplyPowerConvergence(t *testing.T) {
 			t.Errorf("result %+v stops %+v", res, f.Stops)
 		}
 	})
+	// The cluster row lags behind a start or stop by a few seconds
+	// (pvestatd), so runStrategy reads the live status/current (#109).
+	t.Run("Always reads the live state, not the lagging cluster row", func(t *testing.T) {
+		f := seededFake()
+		f.LiveStatus = map[int]string{200: "stopped"} // cluster row still says running
+		res, err := apply(t, f, existing(2, "8G"), resource.DryRunNone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Action != resource.ActionConfigured || len(f.Starts) != 1 || f.Starts[0].VMID != 200 || f.Starts[0].Type != "lxc" {
+			t.Errorf("result %+v starts %+v", res, f.Starts)
+		}
+	})
+	t.Run("Halted reads the live state, not the lagging cluster row", func(t *testing.T) {
+		f := seededFake()
+		f.GuestList[0].Status = "stopped"
+		f.LiveStatus = map[int]string{200: "running"} // cluster row still says stopped
+		doc := strings.Replace(existing(2, "8G"), "runStrategy: Always", "runStrategy: Halted", 1)
+		res, err := apply(t, f, doc, resource.DryRunNone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Action != resource.ActionConfigured || len(f.Stops) != 1 || f.Stops[0].VMID != 200 {
+			t.Errorf("result %+v stops %+v", res, f.Stops)
+		}
+	})
+	t.Run("Manual does not read status/current", func(t *testing.T) {
+		f := seededFake()
+		doc := strings.Replace(existing(2, "8G"), "  runStrategy: Always\n", "", 1)
+		if _, err := apply(t, f, doc, resource.DryRunNone); err != nil {
+			t.Fatal(err)
+		}
+		if len(f.StatusReads) != 0 {
+			t.Errorf("status/current reads = %+v, want none", f.StatusReads)
+		}
+	})
+	t.Run("create with Always reads the live state of the new container", func(t *testing.T) {
+		f := templateFake()
+		if _, err := apply(t, f, newCT(volidForm+"  runStrategy: Always\n"), resource.DryRunNone); err != nil {
+			t.Fatal(err)
+		}
+		if len(f.StatusReads) != 1 || f.StatusReads[0].VMID != 300 || f.StatusReads[0].Type != "lxc" {
+			t.Errorf("status/current reads = %+v", f.StatusReads)
+		}
+	})
+	// A failed read must not fall back to the lagging cluster row, nor
+	// write the config change that came with it.
+	t.Run("a failed status/current read fails the apply", func(t *testing.T) {
+		f := seededFake()
+		f.Err = map[string]error{"GuestStatus": errors.New("boom")}
+		if _, err := apply(t, f, existing(4, "8G"), resource.DryRunNone); err == nil || !strings.Contains(err.Error(), "boom") {
+			t.Fatalf("apply() error = %v, want the status read failure", err)
+		}
+		if len(f.Starts)+len(f.Stops)+len(f.LxcUpdates)+len(f.Raws) != 0 {
+			t.Errorf("writes after a failed read: %+v %+v %+v %+v", f.Starts, f.Stops, f.LxcUpdates, f.Raws)
+		}
+	})
 }
 
 // TestApplyResolvesOnlyContainers: a VM's name never stands in for a
