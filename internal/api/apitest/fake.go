@@ -90,6 +90,15 @@ type Fake struct {
 	Migrations []MigrateCall
 	Execs      []ExecCall
 
+	// Unlisted holds guests a node already lists but /cluster/resources
+	// does not yet: the first seconds after a create (#119). Move a
+	// guest here with Unlist. NodeGuests reports GuestList and Unlisted
+	// together; NodeGuestsErr is the failure it reports instead, per
+	// node, and NodeGuestReads records every call.
+	Unlisted       []api.GuestSummary
+	NodeGuestsErr  map[string]error
+	NodeGuestReads []NodeGuestRead
+
 	// Nodes is what ListNodes reports. Nil is a cluster with no nodes,
 	// so a test that reaches ListNodes has to seed it.
 	Nodes []api.NodeSummary
@@ -282,6 +291,13 @@ func (f *Fake) DeleteGuest(ctx context.Context, ref *api.GuestRef) error {
 		}
 	}
 	f.GuestList = kept
+	unlisted := f.Unlisted[:0]
+	for _, g := range f.Unlisted {
+		if g.VMID != ref.VMID {
+			unlisted = append(unlisted, g)
+		}
+	}
+	f.Unlisted = unlisted
 	delete(f.Configs, ref.VMID)
 	return nil
 }
@@ -313,7 +329,8 @@ func (f *Fake) GuestStatus(ctx context.Context, ref *api.GuestRef) (string, erro
 	if s, ok := f.LiveStatus[ref.VMID]; ok {
 		return s, nil
 	}
-	for _, g := range f.GuestList {
+	// status/current asks the node, so an Unlisted guest answers too.
+	for _, g := range append(append([]api.GuestSummary(nil), f.GuestList...), f.Unlisted...) {
 		if g.VMID == ref.VMID {
 			return g.Status, nil
 		}
@@ -393,6 +410,11 @@ func (f *Fake) setStatus(vmid int, status string) {
 	for i := range f.GuestList {
 		if f.GuestList[i].VMID == vmid {
 			f.GuestList[i].Status = status
+		}
+	}
+	for i := range f.Unlisted {
+		if f.Unlisted[i].VMID == vmid {
+			f.Unlisted[i].Status = status
 		}
 	}
 }
@@ -543,6 +565,46 @@ func (f *Fake) ListNodes(context.Context) ([]api.NodeSummary, error) {
 	return append([]api.NodeSummary(nil), f.Nodes...), nil
 }
 
+// NodeGuestRead records one NodeGuests invocation.
+type NodeGuestRead struct {
+	Node string
+	Type string
+}
+
+// Unlist takes the guest out of the cluster list (ListGuests) while the
+// node lists and its config keep it, as Proxmox does until pvestatd
+// catches up with a guest created a moment ago (#119).
+func (f *Fake) Unlist(vmid int) {
+	kept := f.GuestList[:0]
+	for _, g := range f.GuestList {
+		if g.VMID == vmid {
+			f.Unlisted = append(f.Unlisted, g)
+			continue
+		}
+		kept = append(kept, g)
+	}
+	f.GuestList = kept
+}
+
+func (f *Fake) NodeGuests(_ context.Context, node, guestType string) ([]api.GuestSummary, error) {
+	f.NodeGuestReads = append(f.NodeGuestReads, NodeGuestRead{Node: node, Type: guestType})
+	if err := f.fail("NodeGuests"); err != nil {
+		return nil, err
+	}
+	if err := f.NodeGuestsErr[node]; err != nil {
+		return nil, err
+	}
+	var out []api.GuestSummary
+	for _, list := range [][]api.GuestSummary{f.GuestList, f.Unlisted} {
+		for _, g := range list {
+			if g.Node == node && g.Type == guestType {
+				out = append(out, api.GuestSummary{VMID: g.VMID, Name: g.Name, Node: g.Node, Type: g.Type, Status: g.Status})
+			}
+		}
+	}
+	return out, nil
+}
+
 func (f *Fake) NodeNetwork(_ context.Context, node, _ string) ([]api.NodeInterface, error) {
 	if err := f.fail("NodeNetwork"); err != nil {
 		return nil, err
@@ -596,7 +658,7 @@ func (f *Fake) DownloadURL(ctx context.Context, node, storage string, params map
 }
 
 func (f *Fake) isLxc(vmid int) bool {
-	for _, g := range f.GuestList {
+	for _, g := range append(append([]api.GuestSummary(nil), f.GuestList...), f.Unlisted...) {
 		if g.VMID == vmid {
 			return g.Type == "lxc"
 		}

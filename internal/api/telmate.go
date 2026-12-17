@@ -446,6 +446,37 @@ func (t *telmateClient) ListNodes(ctx context.Context) ([]NodeSummary, error) {
 	return nodes, nil
 }
 
+func (t *telmateClient) NodeGuests(ctx context.Context, node, guestType string) ([]GuestSummary, error) {
+	path := fmt.Sprintf("/nodes/%s/%s", node, guestType)
+	body, err := t.raw().Get(ctx, path)
+	if err != nil {
+		return nil, readError(ctx, fmt.Sprintf("%s guests of node %s", guestType, node), "", err)
+	}
+	if body["data"] == nil {
+		return nil, nil
+	}
+	rows, ok := body["data"].([]any)
+	if !ok {
+		return nil, fmt.Errorf("%s guests of node %s: unexpected response %v", guestType, node, body)
+	}
+	out := make([]GuestSummary, 0, len(rows))
+	for _, item := range rows {
+		row, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		// The lxc list reports vmid as a string; asInt reads both.
+		out = append(out, GuestSummary{
+			VMID:   asInt(row["vmid"]),
+			Name:   asString(row["name"]),
+			Node:   node,
+			Type:   guestType,
+			Status: asString(row["status"]),
+		})
+	}
+	return out, nil
+}
+
 func (t *telmateClient) NodeNetwork(ctx context.Context, node, ifaceType string) ([]NodeInterface, error) {
 	path := fmt.Sprintf("/nodes/%s/network", node)
 	if ifaceType != "" {

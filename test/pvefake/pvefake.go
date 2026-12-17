@@ -32,6 +32,10 @@ type Guest struct {
 	// a start or stop: status/current always answers Status. Start and
 	// stop leave it alone; set it with SetClusterStatus.
 	ClusterStatus string
+	// Unlisted keeps the guest out of /cluster/resources while the
+	// node's own guest list and its config have it: the first seconds
+	// after a create, before pvestatd sees it (#119).
+	Unlisted bool
 	// Pool is the resource pool the guest was created into.
 	Pool   string
 	Config map[string]any
@@ -372,6 +376,8 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		s.handleStatusCurrent(w, r)
 	case rxStatus.MatchString(path) && r.Method == http.MethodPost:
 		s.handleLifecycle(w, r)
+	case rxCreate.MatchString(path) && r.Method == http.MethodGet:
+		s.handleNodeGuests(w, r)
 	case rxCreate.MatchString(path) && r.Method == http.MethodPost:
 		s.handleCreate(w, r)
 	case rxGuest.MatchString(path) && r.Method == http.MethodDelete:
@@ -429,6 +435,9 @@ func (s *Server) handleResources(w http.ResponseWriter, _ *http.Request) {
 	defer s.mu.Unlock()
 	list := make([]any, 0, len(s.guests))
 	for _, g := range s.guests {
+		if g.Unlisted {
+			continue
+		}
 		status := g.Status
 		if g.ClusterStatus != "" {
 			status = g.ClusterStatus
@@ -958,6 +967,8 @@ type Node struct {
 	Storages []Storage
 	// StorageDenied answers GET /nodes/{node}/storage with HTTP 403.
 	StorageDenied bool
+	// GuestsDenied answers GET /nodes/{node}/qemu and /lxc with HTTP 403.
+	GuestsDenied bool
 }
 
 // Storage is one storage as a node sees it.
@@ -1042,6 +1053,36 @@ func (s *Server) node(w http.ResponseWriter, name string) (Node, bool) {
 	}
 	writeAPIError(w, fmt.Sprintf("hostname lookup '%s' failed - failed to get address info for: %s", name, name))
 	return Node{}, false
+}
+
+// handleNodeGuests answers GET /nodes/{node}/{qemu|lxc}: the node's
+// guests of that type, Unlisted ones included. Like Proxmox VE, the lxc
+// list reports vmid as a string.
+func (s *Server) handleNodeGuests(w http.ResponseWriter, r *http.Request) {
+	m := rxCreate.FindStringSubmatch(r.URL.Path)
+	n, ok := s.node(w, m[1])
+	if !ok {
+		return
+	}
+	if n.GuestsDenied {
+		writeForbidden(w)
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	list := []any{}
+	for _, g := range s.guests {
+		if g.Node != m[1] || g.Type != m[2] {
+			continue
+		}
+		row := map[string]any{"vmid": float64(g.VMID), "name": g.Name, "status": g.Status}
+		if g.Type == "lxc" {
+			row["vmid"] = fmt.Sprint(g.VMID)
+			row["type"] = "lxc"
+		}
+		list = append(list, row)
+	}
+	writeData(w, list)
 }
 
 func (s *Server) handleNodeNetwork(w http.ResponseWriter, r *http.Request) {
