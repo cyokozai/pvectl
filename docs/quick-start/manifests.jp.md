@@ -128,6 +128,10 @@ VM の電源にかかわることは、独立した 2 つのフィールドで�
 `configured` を報告する。`unchanged` は設定 *と* 電源状態の両方が既に一致している
 ことを意味する。`--dry-run=server` は遷移を実行せずに報告する。
 
+`Always` と `Halted` のとき、apply は電源状態を `/cluster/resources` ではなく
+ゲストの `status/current` から読む。一覧のほうは起動・停止から数秒遅れて更新されるため、
+`pvectl stop` の直後の apply が古い状態を見てしまうのを避ける。`Manual` では追加の読み取りをしない。
+
 `get -o yaml` はライブの `onboot` を明示の `startOnBoot` として書き出し
 （`onboot=1` なら `true`、それ以外は `false`）、`runStrategy` は書き出さない。
 そのため書き出しを再生した apply は何も起動せず、何も停止しない。`onboot=1` のまま
