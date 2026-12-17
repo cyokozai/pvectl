@@ -335,6 +335,12 @@ func (h *Handler) findQemu(ctx context.Context, c api.Client, name string) (*api
 			return nil, err
 		}
 	}
+	if len(qemuMatches) == 0 {
+		// Created a moment ago: no row at all yet (#119).
+		if qemuMatches, err = api.NamedOnNodes(ctx, c, "qemu", name); err != nil {
+			return nil, err
+		}
+	}
 	log := verbose.FromContext(ctx)
 	switch {
 	case len(qemuMatches) == 1:

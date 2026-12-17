@@ -217,6 +217,13 @@ type Client interface {
 
 	// ListNodes returns the cluster's nodes. (GET /nodes)
 	ListNodes(ctx context.Context) ([]NodeSummary, error)
+	// NodeGuests returns the guests of one type ("qemu" or "lxc") as
+	// the node lists them itself. Unlike ListGuests it does not wait for
+	// pvestatd, so a guest created a moment ago is already there, named
+	// (#119). Only VMID, Name, Node, Type and Status are filled. A
+	// refused read matches ErrForbidden.
+	// (GET /nodes/{node}/qemu, GET /nodes/{node}/lxc)
+	NodeGuests(ctx context.Context, node, guestType string) ([]GuestSummary, error)
 	// NodeNetwork returns a node's interfaces of one type, e.g.
 	// "any_bridge" ("" for all). A refused read matches ErrForbidden.
 	// (GET /nodes/{node}/network?type=...)

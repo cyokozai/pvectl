@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/cyokozai/pvectl/internal/api"
+	"github.com/cyokozai/pvectl/internal/api/apitest"
 	"github.com/cyokozai/pvectl/internal/resource"
 	"github.com/cyokozai/pvectl/internal/verbose"
 )
@@ -97,14 +98,25 @@ func TestServerDryRunCreateChecksTheCluster(t *testing.T) {
 	})
 
 	t.Run("an unreadable node list is a warning, not a pass", func(t *testing.T) {
-		f := seededFake()
-		f.Err = map[string]error{"ListNodes": errors.New("403 Forbidden")}
-		res, err := apply(t, f, newVMManifest, serverDryRun)
+		// The name lookup reads the node list first (#119); only the
+		// node check's read fails here.
+		c := &listNodesFailsAfter{Fake: seededFake(), ok: 1, err: errors.New("403 Forbidden")}
+		res, err := NewHandler().Apply(context.Background(), c, manifest(t, newVMManifest), serverDryRun)
 		if err != nil {
 			t.Fatalf("Apply() error = %v", err)
 		}
 		if len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "spec.targetNode") || !strings.Contains(res.Warnings[0], "403") {
 			t.Errorf("Warnings = %q, want one saying the node was not checked and why", res.Warnings)
+		}
+	})
+
+	t.Run("a node list the name lookup cannot read stops the create", func(t *testing.T) {
+		// Not finding the name is not proof that the VM does not exist
+		// while the per-node lists are unread (#119).
+		f := seededFake()
+		f.Err = map[string]error{"ListNodes": errors.New("403 Forbidden")}
+		if _, err := apply(t, f, newVMManifest, serverDryRun); err == nil || !strings.Contains(err.Error(), "403") {
+			t.Fatalf("Apply() error = %v, want the node list error", err)
 		}
 	})
 
@@ -128,4 +140,20 @@ func TestServerDryRunCreateChecksTheCluster(t *testing.T) {
 			}
 		}
 	})
+}
+
+// listNodesFailsAfter lets the first ok ListNodes calls through and
+// fails the rest with err.
+type listNodesFailsAfter struct {
+	*apitest.Fake
+	ok  int
+	err error
+}
+
+func (c *listNodesFailsAfter) ListNodes(ctx context.Context) ([]api.NodeSummary, error) {
+	if c.ok > 0 {
+		c.ok--
+		return c.Fake.ListNodes(ctx)
+	}
+	return nil, c.err
 }

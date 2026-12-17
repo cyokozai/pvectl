@@ -328,6 +328,12 @@ func (h *Handler) findLxc(ctx context.Context, c api.Client, name string) (*api.
 			return nil, err
 		}
 	}
+	if len(matches) == 0 {
+		// Created a moment ago: no row at all yet (#119).
+		if matches, err = api.NamedOnNodes(ctx, c, "lxc", name); err != nil {
+			return nil, err
+		}
+	}
 	log := verbose.FromContext(ctx)
 	switch {
 	case len(matches) == 1:
