@@ -323,6 +323,11 @@ func (h *Handler) findLxc(ctx context.Context, c api.Client, name string) (*api.
 			otherType = g.Type
 		}
 	}
+	if len(matches) == 0 {
+		if matches, err = namelessByConfig(ctx, c, guests, name); err != nil {
+			return nil, err
+		}
+	}
 	log := verbose.FromContext(ctx)
 	switch {
 	case len(matches) == 1:
@@ -345,6 +350,32 @@ func (h *Handler) findLxc(ctx context.Context, c api.Client, name string) (*api.
 		log.Logf(verbose.LevelResolve, "no linuxcontainer named %q among %d cluster guests", name, len(guests))
 		return nil, fmt.Errorf("linuxcontainer %q: %w", name, api.ErrNotFound)
 	}
+}
+
+// namelessByConfig returns the containers whose cluster row has no name
+// yet but whose config carries name as the hostname. A container
+// created moments ago is listed without a name until pvestatd catches
+// up (#116), so a lookup by name that matched no row asks the nameless
+// rows' configs. A row whose container is gone by the time its config
+// is read is skipped.
+func namelessByConfig(ctx context.Context, c api.Client, guests []api.GuestSummary, name string) ([]api.GuestSummary, error) {
+	var matches []api.GuestSummary
+	for i := range guests {
+		if guests[i].Name != "" || guests[i].Type != "lxc" {
+			continue
+		}
+		named, err := nameFromConfig(ctx, c, &guests[i])
+		switch {
+		case errors.Is(err, api.ErrNotFound):
+			continue
+		case err != nil:
+			return nil, err
+		}
+		if named.Name == name {
+			matches = append(matches, *named)
+		}
+	}
+	return matches, nil
 }
 
 func refOf(g *api.GuestSummary) *api.GuestRef {
