@@ -226,6 +226,11 @@ cat vm.yaml | pvectl apply -f -
 pvectl delete -f vm.yaml
 ```
 
+`delete` does not stop a running guest. It reads the power state from
+`status/current` and, if the guest is running, exits with an error that says to
+stop it first (`pvectl stop vm web-server`) instead of passing on Proxmox's
+bare 500.
+
 ### What `get` reads, per output format
 
 | Output | Reads | Calls |

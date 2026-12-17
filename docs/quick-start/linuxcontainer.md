@@ -19,6 +19,9 @@ pvectl start ct web-01
 pvectl delete ct web-01
 ```
 
+`delete` refuses a running container (the error says to stop it first); run
+`pvectl stop ct web-01` before deleting.
+
 ## A first container
 
 ```yaml
