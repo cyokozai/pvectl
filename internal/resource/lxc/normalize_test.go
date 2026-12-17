@@ -10,7 +10,9 @@ import (
 func equalUnderRules(t *testing.T, key string, current any, desired any) (bool, diff.Result) {
 	t.Helper()
 	des := map[string]any{key: desired}
-	cur := map[string]any{}
+	// An existing container: a live config always carries digest, and an
+	// empty one means the container does not exist yet (#113).
+	cur := map[string]any{"digest": "live"}
 	if current != nil {
 		cur[key] = current
 	}
