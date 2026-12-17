@@ -31,7 +31,14 @@ type Result struct {
 func (r Result) Empty() bool { return len(r.Entries) == 0 }
 
 // Compute compares desired against current, key by key.
+//
+// An empty current means the object does not exist yet (a live config
+// always carries keys such as digest). Every desired key is then an
+// addition: a rule may read a missing key as its default ("onboot"
+// absent means 0) to compare against an existing object, but there is
+// no live value to remove when nothing exists (#113).
 func Compute(current, desired map[string]any, rules Rules) Result {
+	absent := len(current) == 0
 	var entries []Entry
 	for key, want := range desired {
 		curStr := ""
@@ -46,6 +53,9 @@ func Compute(current, desired map[string]any, rules Rules) Result {
 			if skip {
 				continue
 			}
+		}
+		if absent {
+			curStr = ""
 		}
 		if curStr != desStr {
 			entries = append(entries, Entry{Key: key, Current: curStr, Desired: desStr})
