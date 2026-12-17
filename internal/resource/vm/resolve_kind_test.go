@@ -225,6 +225,7 @@ func TestLifecycleIgnoresSameNamedLinuxContainer(t *testing.T) {
 
 	t.Run("delete", func(t *testing.T) {
 		f := sameNameFake()
+		f.LiveStatus = map[int]string{100: "stopped"} // a running VM is not deleted (#112)
 		if err := h.Delete(ctx, f, "web-server"); err != nil {
 			t.Fatalf("Delete() error = %v", err)
 		}

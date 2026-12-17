@@ -223,6 +223,10 @@ cat vm.yaml | pvectl apply -f -
 pvectl delete -f vm.yaml
 ```
 
+`delete` は動いているゲストを止めない。電源状態を `status/current` から読み、
+動いていれば Proxmox の 500 をそのまま出す代わりに、先に止めるよう案内する
+エラー（`pvectl stop vm web-server`）で終わる。
+
 ### `get` が出力の形式ごとに読むもの
 
 | 出力 | 読むもの | 呼び出しの回数 |

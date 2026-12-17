@@ -19,6 +19,9 @@ pvectl start ct web-01
 pvectl delete ct web-01
 ```
 
+`delete` は動いているコンテナを消さない（先に止めるよう案内するエラーで終わる）。
+消す前に `pvectl stop ct web-01` で止める。
+
 ## 最初のコンテナ
 
 ```yaml

@@ -212,7 +212,19 @@ func (h *Handler) Delete(ctx context.Context, c api.Client, name string) error {
 	if err != nil {
 		return err
 	}
-	return c.DeleteGuest(ctx, refOf(summary))
+	ref := refOf(summary)
+	// PVE refuses to destroy a running container with a bare 500
+	// ("container is running"); say how to get past it instead (#112).
+	// status/current, not the cluster row, which lags behind a recent
+	// start or stop (#109).
+	status, err := c.GuestStatus(ctx, ref)
+	if err != nil {
+		return err
+	}
+	if status == "running" {
+		return fmt.Errorf("linuxcontainer %q is running — stop it first (pvectl stop lxc %s)", name, name)
+	}
+	return c.DeleteGuest(ctx, ref)
 }
 
 // Start implements resource.Starter.

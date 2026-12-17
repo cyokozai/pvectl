@@ -165,10 +165,10 @@ func TestLifecycleVerbsTargetTheContainer(t *testing.T) {
 	f := seededFake()
 	h := NewHandler()
 	ctx := context.Background()
-	if err := h.Stop(ctx, f, "web-01"); err != nil {
+	if err := h.Start(ctx, f, "web-01"); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.Start(ctx, f, "web-01"); err != nil {
+	if err := h.Stop(ctx, f, "web-01"); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.Delete(ctx, f, "web-01"); err != nil {

@@ -2,9 +2,12 @@ package vm
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/cyokozai/pvectl/internal/api"
+	"github.com/cyokozai/pvectl/internal/api/apitest"
 	"github.com/cyokozai/pvectl/internal/resource"
 )
 
@@ -62,5 +65,86 @@ func TestApplyVMIDOwnedByOtherGuest(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// configReads counts QemuConfig calls, to show when resolving a pinned
+// vmid reads the guest's config.
+type configReads struct {
+	*apitest.Fake
+	qemu int
+}
+
+func (c *configReads) QemuConfig(ctx context.Context, ref *api.GuestRef) (map[string]any, error) {
+	c.qemu++
+	return c.Fake.QemuConfig(ctx, ref)
+}
+
+// freshFake is seededFake right after vmid 100 was created: pvestatd
+// has not refreshed /cluster/resources yet, so the row has no name.
+func freshFake(configName string) *apitest.Fake {
+	f := seededFake()
+	f.GuestList[0].Name = ""
+	f.Configs[100]["name"] = configName
+	return f
+}
+
+// A guest created seconds ago has an empty name in /cluster/resources.
+// The owner check reads the name from the guest's config instead (#111).
+func TestApplyVMIDOwnerFreshGuest(t *testing.T) {
+	t.Run("config name matches/apply", func(t *testing.T) {
+		f := freshFake("web-server")
+		if _, err := apply(t, f, existingVMManifest, resource.ApplyOptions{}); err != nil {
+			t.Fatalf("Apply() error = %v, want the fresh VM to be updated", err)
+		}
+		if len(f.Creates) != 0 {
+			t.Errorf("creates = %+v, want none", f.Creates)
+		}
+	})
+	t.Run("config name matches/diff", func(t *testing.T) {
+		if _, err := NewHandler().Diff(context.Background(), freshFake("web-server"), manifest(t, existingVMManifest)); err != nil {
+			t.Fatalf("Diff() error = %v", err)
+		}
+	})
+	for _, other := range []string{"db-2", ""} {
+		t.Run("config name "+strconv.Quote(other)+"/apply", func(t *testing.T) {
+			f := freshFake(other)
+			_, err := apply(t, f, existingVMManifest, resource.ApplyOptions{})
+			if err == nil {
+				t.Fatal("Apply() error = nil, want the vmid rejected as another guest's")
+			}
+			for _, w := range []string{"spec.vmid", "100", strconv.Quote(other)} {
+				if !strings.Contains(err.Error(), w) {
+					t.Errorf("error %q does not mention %s", err, w)
+				}
+			}
+			if len(f.Updates)+len(f.Creates)+len(f.Raws)+len(f.Starts)+len(f.Stops) != 0 {
+				t.Errorf("no writes expected: updates=%+v raws=%+v", f.Updates, f.Raws)
+			}
+		})
+	}
+}
+
+// Resolving a pinned vmid reads the config only when the cluster row
+// has no name.
+func TestResolveRefReadsConfigOnlyForNamelessRow(t *testing.T) {
+	h := NewHandler()
+	vmid := 100
+	spec := &Spec{VMID: &vmid}
+
+	named := &configReads{Fake: seededFake()}
+	if _, err := h.resolveRef(context.Background(), named, "web-server", spec); err != nil {
+		t.Fatal(err)
+	}
+	if named.qemu != 0 {
+		t.Errorf("config reads for a named row = %d, want 0", named.qemu)
+	}
+
+	fresh := &configReads{Fake: freshFake("web-server")}
+	if _, err := h.resolveRef(context.Background(), fresh, "web-server", spec); err != nil {
+		t.Fatal(err)
+	}
+	if fresh.qemu != 1 {
+		t.Errorf("config reads for a nameless row = %d, want 1", fresh.qemu)
 	}
 }
