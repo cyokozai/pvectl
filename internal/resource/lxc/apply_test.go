@@ -444,6 +444,18 @@ func TestApplyPowerConvergence(t *testing.T) {
 			t.Errorf("status/current reads = %+v", f.StatusReads)
 		}
 	})
+	// A failed read must not fall back to the lagging cluster row, nor
+	// write the config change that came with it.
+	t.Run("a failed status/current read fails the apply", func(t *testing.T) {
+		f := seededFake()
+		f.Err = map[string]error{"GuestStatus": errors.New("boom")}
+		if _, err := apply(t, f, existing(4, "8G"), resource.DryRunNone); err == nil || !strings.Contains(err.Error(), "boom") {
+			t.Fatalf("apply() error = %v, want the status read failure", err)
+		}
+		if len(f.Starts)+len(f.Stops)+len(f.LxcUpdates)+len(f.Raws) != 0 {
+			t.Errorf("writes after a failed read: %+v %+v %+v %+v", f.Starts, f.Stops, f.LxcUpdates, f.Raws)
+		}
+	})
 }
 
 // TestApplyResolvesOnlyContainers: a VM's name never stands in for a
