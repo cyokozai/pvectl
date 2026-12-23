@@ -99,6 +99,11 @@ type Unstructured struct {
 	// Source labels where the document came from (e.g. "vm.yaml[2]",
 	// "stdin") for error messages. Not part of the manifest.
 	Source string `yaml:"-"`
+	// Dir is the directory of the manifest file, the base for relative
+	// paths a manifest names (e.g. sshKeysFrom). Empty when the document
+	// did not come from a file (stdin); such paths are relative to the
+	// working directory. Not part of the manifest.
+	Dir string `yaml:"-"`
 }
 
 // DecodeSpec decodes the raw spec into the given typed struct.

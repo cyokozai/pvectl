@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/cyokozai/pvectl/internal/pubkeyfile"
 	"github.com/cyokozai/pvectl/internal/secretref"
 )
 
@@ -40,9 +41,9 @@ func typedCreateParams(name string, spec *Spec) map[string]any {
 		if root.resolvedPassword != "" {
 			params["password"] = root.resolvedPassword
 		}
-		if len(root.SSHKeys) > 0 {
+		if keys := root.sshKeys(); len(keys) > 0 {
 			// Unlike qemu's sshkeys, ssh-public-keys is sent verbatim.
-			params["ssh-public-keys"] = strings.Join(root.SSHKeys, "\n")
+			params["ssh-public-keys"] = strings.Join(keys, "\n")
 		}
 	}
 	return params
@@ -223,14 +224,40 @@ func rawConflicts(name string, spec *Spec) []string {
 // probeSpec returns a copy of spec with deferred values filled in, so
 // the generated key set is complete before apply resolves secrets.
 func probeSpec(spec *Spec) *Spec {
-	if spec.Root == nil || spec.Root.PasswordFrom == "" || spec.Root.resolvedPassword != "" {
+	r0 := spec.Root
+	if r0 == nil {
+		return spec
+	}
+	needPassword := r0.PasswordFrom != "" && r0.resolvedPassword == ""
+	needKeys := r0.SSHKeysFrom != nil && len(r0.SSHKeys) == 0 && len(r0.resolvedSSHKeys) == 0
+	if !needPassword && !needKeys {
 		return spec
 	}
 	probe := *spec
-	root := *spec.Root
-	root.resolvedPassword = "\x00unresolved"
+	root := *r0
+	if needPassword {
+		root.resolvedPassword = "\x00unresolved"
+	}
+	if needKeys {
+		root.resolvedSSHKeys = []string{"\x00unresolved"}
+	}
 	probe.Root = &root
 	return &probe
+}
+
+// resolveRootSSHKeys reads spec.root.sshKeysFrom into the keys
+// createParams sends. dir is the manifest's directory. Called with
+// resolveRootPassword, on create only.
+func resolveRootSSHKeys(spec *Spec, dir string) error {
+	if spec.Root == nil || spec.Root.SSHKeysFrom == nil {
+		return nil
+	}
+	keys, err := pubkeyfile.Read(spec.Root.SSHKeysFrom.File, dir)
+	if err != nil {
+		return fmt.Errorf("spec.root.sshKeysFrom.file: %w", err)
+	}
+	spec.Root.resolvedSSHKeys = keys
+	return nil
 }
 
 // resolveRootPassword reads spec.root.passwordFrom into the value
