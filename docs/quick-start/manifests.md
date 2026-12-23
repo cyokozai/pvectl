@@ -183,6 +183,34 @@ which is exactly why `cipassword` needs no diff rule of its own. The pvectl
 config file holds the only long-lived credentials, at mode 0600, and
 `config view` redacts them.
 
+### SSH public keys from a file
+
+`cloudInit.sshKeys` takes the key strings. To keep them out of a manifest in
+git, read them from a file instead:
+
+```yaml
+spec:
+  cloudInit:
+    sshKeysFrom:
+      file: id_ed25519.pub        # or ~/.ssh/id_ed25519.pub
+```
+
+- A relative path is relative to **the directory of the manifest**, wherever
+  pvectl runs. A manifest read from stdin (`-f -`) has no directory, so its
+  relative paths are relative to the working directory. `~` is the home
+  directory.
+- The file holds one key per line; blank lines and `#` lines are skipped, so an
+  `authorized_keys`-style file works. A file with no key, or one that holds a
+  private key, is an error.
+- Setting both `sshKeys` and `sshKeysFrom` is an error.
+- Public keys are not secrets, so unlike `passwordFrom` the keys are managed
+  like `sshKeys`: `diff` and `apply` read the file and compare the keys with
+  the live ones, and a changed file is an update. Both fail when the file
+  cannot be read; `--dry-run=client` warns instead.
+- `get -o yaml` prints the live keys as `sshKeys` and never `sshKeysFrom`, so an
+  export applies unchanged, and a manifest that reads the same keys from a file
+  shows no diff against it.
+
 ## Unmodeled API fields
 
 `spec.raw` passes flat Proxmox API config keys straight through when pvectl has

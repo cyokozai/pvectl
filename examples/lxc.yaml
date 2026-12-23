@@ -63,6 +63,9 @@ spec:
     passwordFrom: env:CT_ROOT_PASSWORD
     sshKeys:
       - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA... admin@example.test"
+    # Or read the keys from a file instead (not both):
+    # sshKeysFrom:
+    #   file: ~/.ssh/id_ed25519.pub
   # Desired power state apply converges to (never touches onboot):
   #   Manual (default) — apply never touches the power state
   #   Always           — apply starts the container if stopped

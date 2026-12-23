@@ -71,7 +71,7 @@ pvectl apply -f ct.yaml
 | `networks[]` | `name` (`net0`, …), `bridge`, and optionally `interface`, `ip`, `gw`, `tag`, `hwaddr` |
 | `nameserver` | |
 | `features` | `nesting`, `keyctl`, `fuse`, `mknod`. Only the flags written are managed |
-| `root` | `passwordFrom`, `sshKeys`. Create-only and write-only (see below) |
+| `root` | `passwordFrom`, `sshKeys` or `sshKeysFrom`. Create-only and write-only (see below) |
 | `runStrategy` | `Manual` (default), `Always`, `Halted`, as for a VM. Power only; never touches `onboot` |
 | `startOnBoot` | `true` / `false` sets `onboot`; omitted leaves it unmanaged, as for a VM |
 | `tags` | |
@@ -149,6 +149,10 @@ root:
   passwordFrom: env:CT_ROOT_PASSWORD   # or file:/path/to/file
   sshKeys:
     - ssh-ed25519 AAAA... admin@example.test
+  # or read the keys from a file instead (not both). A relative path is
+  # relative to the manifest; ~ is the home directory.
+  # sshKeysFrom:
+  #   file: id_ed25519.pub
 ```
 
 Proxmox accepts the root password and SSH keys only at creation and does not
