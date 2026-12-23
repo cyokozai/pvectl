@@ -95,7 +95,7 @@ Commit messages use **Conventional Commits**; bodies may be Japanese or English.
 
 - Types: `fix` / `feat` / `docs` / `style` / `refactor` / `perf` / `test` / `chore`
 - Scope is the package or area touched (`vm`, `cmd`, `api`, `resource`, `docs`, …)
-- Append `!` for a breaking change: `feat(vm)!: replace startOnBoot with runStrategy`
+- Append `!` for a breaking change: `feat(vm)!: replace cloudInit.password with a passwordFrom reference`
 - The emoji table in `.gitmessage` is a reference list; the real history uses no emoji, so
   do not add them. Run `git log --oneline` and match what you see
 - **No sign-off or CLA is required.** `git commit -s` is welcome if you prefer to state

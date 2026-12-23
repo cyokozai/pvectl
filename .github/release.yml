@@ -16,9 +16,11 @@ changelog:
       - wontfix
   categories:
     # First: while the manifest schema is v1alpha1, a v0.x release may require
-    # users to rewrite manifests (spec.startOnBoot -> spec.runStrategy and
-    # spec.cloudInit.password -> passwordFrom both already happened). That is
-    # the one thing a reader must not scroll past, so it leads the notes.
+    # users to rewrite manifests (spec.cloudInit.password -> passwordFrom has
+    # already happened; onboot moved into spec.runStrategy and was split back
+    # out into spec.startOnBoot in #49, so runStrategy now moves only the power
+    # state). That is the one thing a reader must not scroll past, so it leads
+    # the notes.
     - title: Breaking changes
       labels:
         - breaking-change

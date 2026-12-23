@@ -97,7 +97,7 @@ API グループが alpha のうちは `v1alpha1` マニフェストスキーマ
 
 - type: `fix` / `feat` / `docs` / `style` / `refactor` / `perf` / `test` / `chore`
 - scope は触ったパッケージや領域（`vm`、`cmd`、`api`、`resource`、`docs` など）
-- 破壊的変更には `!` を付ける: `feat(vm)!: startOnBoot を runStrategy に置き換える`
+- 破壊的変更には `!` を付ける: `feat(vm)!: cloudInit.password を passwordFrom の外部参照に置き換える`
 - `.gitmessage` の絵文字の表は参考の一覧である。実際の履歴では絵文字を使っていない
   ので追加しないこと。`git log --oneline` を見てそこにある形に従う
 - **署名も CLA も求めない。** 出自を明示したい場合 `git commit -s` は歓迎するが、
