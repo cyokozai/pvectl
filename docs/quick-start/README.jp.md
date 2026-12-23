@@ -111,7 +111,7 @@ pass show pve/token | pvectl config init \
 apiVersion: v1
 kind: Config
 users:
-  - name: admin@pam
+  - name: prod-pve-admin
     user:
       token: admin@pam!pvectl=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
 nodes:
@@ -122,13 +122,16 @@ nodes:
 contexts:
   - name: production
     context:
-      user: admin@pam
+      user: prod-pve-admin
       node: prod-pve
 current-context: production
 ```
 
 各ユーザーは `token`（`user@realm!tokenid=secret`）**または** `username` +
-`password` のどちらかを持つ — 両者はちょうど一方のみ。
+`password` のどちらかを持つ — 両者はちょうど一方のみ。ユーザーの `name` は
+このファイルの中だけで使う名前で、トークン ID とは関係がない。接続先が分かる名前
+（`prod-pve-admin` など）にしておくと、2 台目のサーバーを足したときに名前が
+ぶつからない（同じ名前のユーザーは検証で拒否される）。
 [examples/config.yaml](../../examples/config.yaml) に両方の形と 2 つのコンテキストが
 載っている。pvectl はこのファイルをモード 0600 で書き、`config view` は出力前に
 すべての秘密情報を伏せる。

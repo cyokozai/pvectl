@@ -113,7 +113,7 @@ To write the file by hand instead:
 apiVersion: v1
 kind: Config
 users:
-  - name: admin@pam
+  - name: prod-pve-admin
     user:
       token: admin@pam!pvectl=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
 nodes:
@@ -124,13 +124,16 @@ nodes:
 contexts:
   - name: production
     context:
-      user: admin@pam
+      user: prod-pve-admin
       node: prod-pve
 current-context: production
 ```
 
 Each user carries either a `token` (`user@realm!tokenid=secret`) **or**
-`username` + `password` — exactly one of the two.
+`username` + `password` — exactly one of the two. A user's `name` is only a
+label inside this file and has nothing to do with the token ID; name it after
+the server (`prod-pve-admin`), so that adding a second server does not collide
+with it (two users of the same name are rejected).
 [examples/config.yaml](../../examples/config.yaml) shows both shapes and two
 contexts. pvectl writes the file with mode 0600, and `config view` redacts
 every secret before printing.
