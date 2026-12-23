@@ -56,7 +56,7 @@ func (t *noRetryTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 		return resp, err
 	}
 	body, readErr := io.ReadAll(resp.Body)
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if readErr != nil {
 		// Hand back what the SDK would have seen: a failed read is
 		// retryable there.
