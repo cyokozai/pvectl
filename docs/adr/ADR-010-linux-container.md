@@ -166,3 +166,11 @@ LXC の `password` / `ssh-public-keys` は create 時にしか受け付けられ
 - **ストレージ上のファイルを毎回ダウンロードして照合する**: apply のたびに転送が発生し、冪等な no-op にならない
 - **`hostname` を `metadata.name` と別フィールドにする**: 名前解決のキーが 2 つになる
 - **共通処理を先に `internal/resource/guest` へ抽出する**: vm パッケージへの変更が LXC の並列実装を直列化させる。kind が 2 つの段階では抽出の形も定まらない
+
+## 追補（2026-12-23、§2 の例の `keyctl` と download-url の権限）
+
+本文は当時の決定として残し、次の 2 点を ADR-011 の調査に合わせて注記する（issue #63）。
+
+- **§2 の spec の例の `features: {nesting: true, keyctl: true}`**: `keyctl` は root@pam でしか書けない。`pve-container` の `src/PVE/LXC.pm` に「changing feature flags (except nesting) is only allowed for root@pam」とある。`nesting` だけなら、通常の権限で書ける。API トークンの接続では、`keyctl` を含む例をそのまま apply すると Proxmox API のエラーで止まる見込みである（ADR-011 に従い、実機では未確認）。`fuse`・`mknod` も同じ扱いになる
+- **§4 の download-url の権限**: 本文の「加えてノードへの `Sys.Audit` / `Sys.Modify` を要求する版がある」は、版による違いではなく、次のとおり ADR-011 の表で定まる。対象ストレージに `Datastore.AllocateTemplate` があり、そのうえで「`/` に `Sys.Audit` と `Sys.Modify`」か「`/nodes/{node}` に `Sys.AccessNetwork`」のどちらかが要る。`PVEAdmin` は `Sys.Modify` も `Sys.AccessNetwork` も持たないので、`osTemplate.url` による取り寄せは `PVEAdmin` では動かない。volid の直接指定なら取り寄せは起きない。実装の 403 の案内もこの形になっている（`internal/resource/lxc/apply.go` の 170 行付近）
+- 本文の結果の節の「download-url の権限要件が版によって異なる可能性がある」は、上のとおり書き換わる。ただし表は `pve-storage` などの HEAD を読んで作ったもので、実機では確かめていない
