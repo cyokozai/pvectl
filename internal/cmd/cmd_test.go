@@ -382,6 +382,28 @@ func TestConfigCommands(t *testing.T) {
 			t.Errorf("output = %q", out)
 		}
 	})
+
+	// #81: a header value may be a credential; a reference is not.
+	t.Run("view redacts header values and keeps references", func(t *testing.T) {
+		e := newEnv(t)
+		withHeaders := strings.Replace(testConfig, "      server: https://prod.example.com:8006\n",
+			"      server: https://prod.example.com:8006\n      headers:\n"+
+				"        - name: CF-Access-Client-Secret\n          value: cf-plain-value\n"+
+				"        - name: CF-Access-Client-Id\n          valueFrom: env:CF_ID\n", 1)
+		if err := os.WriteFile(e.configPath, []byte(withHeaders), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.run(t, "config", "view"); err != nil {
+			t.Fatal(err)
+		}
+		out := e.stdout.String()
+		if strings.Contains(out, "cf-plain-value") {
+			t.Errorf("header value leaked: %q", out)
+		}
+		if !strings.Contains(out, "valueFrom: env:CF_ID") || !strings.Contains(out, "name: CF-Access-Client-Secret") {
+			t.Errorf("output = %q", out)
+		}
+	})
 }
 
 func TestVersion(t *testing.T) {

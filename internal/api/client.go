@@ -7,10 +7,17 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
+	"fmt"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/cyokozai/pvectl/internal/config"
+	"github.com/cyokozai/pvectl/internal/secretref"
 	"github.com/cyokozai/pvectl/internal/verbose"
 )
 
@@ -256,6 +263,21 @@ type Options struct {
 	// Logger receives the -v debug output. Nil (the -v=0 case) makes
 	// every log call a no-op and leaves the HTTP stack untouched.
 	Logger *verbose.Logger
+
+	// tlsConfig and httpHeaders are the node's connection settings
+	// (#81), resolved by New so that a bad CA file or an unresolvable
+	// header fails before anything is sent.
+	tlsConfig   *tls.Config
+	httpHeaders string
+}
+
+// tlsOr returns the TLS settings New resolved, or fallback for a client
+// built without New.
+func (o Options) tlsOr(fallback *tls.Config) *tls.Config {
+	if o.tlsConfig != nil {
+		return o.tlsConfig
+	}
+	return fallback
 }
 
 // DefaultTaskTimeout is used when Options.TaskTimeout is zero.
@@ -265,5 +287,127 @@ const DefaultTaskTimeout = 5 * time.Minute
 // Telmate-backed Client. Password users are logged in eagerly so
 // credential problems surface here.
 func New(ctx context.Context, node config.Node, user config.User, opts Options) (Client, error) {
+	tlsConfig, err := buildTLSConfig(node)
+	if err != nil {
+		return nil, err
+	}
+	headers, err := buildHeaders(node)
+	if err != nil {
+		return nil, err
+	}
+	// Header values may be credentials (a Cloudflare Access secret);
+	// the logger masks them before the first request is logged.
+	pairs := make([]string, 0, 2*len(headers))
+	for _, h := range headers {
+		opts.Logger.Secret(h.value)
+		pairs = append(pairs, h.name, h.value)
+	}
+	opts.tlsConfig = tlsConfig
+	opts.httpHeaders = strings.Join(pairs, ",")
 	return newTelmateClient(ctx, node, user, opts)
+}
+
+// buildTLSConfig turns a node's certificate settings into a TLS config
+// (#81):
+//
+//   - certificateAuthority: its certificates are the only trusted roots
+//   - tlsServerName: the name checked (and sent as SNI) instead of the host
+//   - pinnedSHA256: the server's own certificate must match one; without
+//     certificateAuthority the pin replaces the chain and name check
+//   - insecureSkipTLSVerify: no check at all (Validate keeps it apart
+//     from the two above)
+func buildTLSConfig(node config.Node) (*tls.Config, error) {
+	cfg := &tls.Config{ //nolint:gosec // InsecureSkipVerify is an explicit opt-in via config
+		InsecureSkipVerify: node.InsecureSkipTLSVerify,
+		ServerName:         node.TLSServerName,
+	}
+	if node.CertificateAuthority != "" {
+		data, err := os.ReadFile(node.CertificateAuthority)
+		if err != nil {
+			return nil, fmt.Errorf("certificateAuthority: %w", err)
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(data) {
+			return nil, fmt.Errorf("certificateAuthority: %s holds no PEM certificate", node.CertificateAuthority)
+		}
+		cfg.RootCAs = pool
+	}
+	if len(node.PinnedSHA256) == 0 {
+		return cfg, nil
+	}
+
+	pins := make(map[[sha256.Size]byte]bool, len(node.PinnedSHA256))
+	for _, p := range node.PinnedSHA256 {
+		b, err := config.ParsePin(p)
+		if err != nil {
+			return nil, fmt.Errorf("pinnedSHA256: %w", err)
+		}
+		pins[[sha256.Size]byte(b)] = true
+	}
+	roots := cfg.RootCAs
+	verifyChain := roots != nil
+	// The standard check is done below, by hand, so that a pin alone
+	// can stand in for it.
+	cfg.InsecureSkipVerify = true
+	cfg.VerifyConnection = func(cs tls.ConnectionState) error {
+		if len(cs.PeerCertificates) == 0 {
+			return errors.New("tls: the server sent no certificate")
+		}
+		leaf := cs.PeerCertificates[0]
+		if verifyChain {
+			inter := x509.NewCertPool()
+			for _, c := range cs.PeerCertificates[1:] {
+				inter.AddCert(c)
+			}
+			if _, err := leaf.Verify(x509.VerifyOptions{
+				Roots: roots, Intermediates: inter, DNSName: cs.ServerName,
+			}); err != nil {
+				return &tls.CertificateVerificationError{UnverifiedCertificates: cs.PeerCertificates, Err: err}
+			}
+		}
+		// Only the server's own certificate counts: any other in the
+		// chain is public and could be replayed by someone else.
+		sum := sha256.Sum256(leaf.Raw)
+		if !pins[sum] {
+			return fmt.Errorf("tls: the server certificate (SHA-256 %s) matches no pinnedSHA256 entry", fingerprint(sum))
+		}
+		return nil
+	}
+	return cfg, nil
+}
+
+// fingerprint writes a digest the way openssl prints it, so it can be
+// compared with `openssl x509 -fingerprint -sha256` or pasted as a pin.
+func fingerprint(sum [sha256.Size]byte) string {
+	parts := make([]string, len(sum))
+	for i, b := range sum {
+		parts[i] = fmt.Sprintf("%02X", b)
+	}
+	return strings.Join(parts, ":")
+}
+
+type headerPair struct{ name, value string }
+
+// buildHeaders resolves a node's extra headers (#81). A valueFrom
+// reference is read here, when the client is made.
+func buildHeaders(node config.Node) ([]headerPair, error) {
+	out := make([]headerPair, 0, len(node.Headers))
+	for _, h := range node.Headers {
+		if err := config.CheckHeaderName(h.Name); err != nil {
+			return nil, fmt.Errorf("headers: %w", err)
+		}
+		value := h.Value
+		if h.ValueFrom != "" {
+			v, err := secretref.Resolve(h.ValueFrom)
+			if err != nil {
+				return nil, fmt.Errorf("header %q: valueFrom: %w", h.Name, err)
+			}
+			value = v
+		}
+		if err := config.CheckHeaderValue(value); err != nil {
+			return nil, fmt.Errorf("header %q: %w", h.Name, err)
+		}
+		out = append(out, headerPair{name: h.Name, value: value})
+	}
+	return out, nil
 }

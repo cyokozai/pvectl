@@ -52,6 +52,73 @@ func TestValidate(t *testing.T) {
 		{"duplicate user names", func(c *Config) {
 			c.Users = append(c.Users, NamedUser{Name: "admin@pam", User: User{Token: "t"}})
 		}, "duplicate user"},
+		// #81: CA file, pinning and headers.
+		{"certificate authority, server name and pins", func(c *Config) {
+			c.Nodes[0].Node.CertificateAuthority = "/etc/pvectl/pve-ca.pem"
+			c.Nodes[0].Node.TLSServerName = "pve.internal"
+			c.Nodes[0].Node.PinnedSHA256 = []string{
+				strings.Repeat("ab", 32),
+				strings.TrimSuffix(strings.Repeat("AB:", 32), ":"),
+			}
+		}, ""},
+		{"headers with a value and a reference", func(c *Config) {
+			c.Nodes[0].Node.Headers = []Header{
+				{Name: "CF-Access-Client-Id", Value: "abc.access"},
+				{Name: "CF-Access-Client-Secret", ValueFrom: "env:CF_ACCESS_CLIENT_SECRET"},
+			}
+		}, ""},
+		{"headers on an http server", func(c *Config) {
+			c.Nodes[0].Node.Server = "http://pve:8006"
+			c.Nodes[0].Node.Headers = []Header{{Name: "X-Test", Value: "1"}}
+		}, ""},
+		{"insecure with a certificate authority", func(c *Config) {
+			c.Nodes[0].Node.InsecureSkipTLSVerify = true
+			c.Nodes[0].Node.CertificateAuthority = "/etc/ca.pem"
+		}, "insecureSkipTLSVerify cannot be combined"},
+		{"insecure with pins", func(c *Config) {
+			c.Nodes[0].Node.InsecureSkipTLSVerify = true
+			c.Nodes[0].Node.PinnedSHA256 = []string{strings.Repeat("ab", 32)}
+		}, "insecureSkipTLSVerify cannot be combined"},
+		{"relative certificate authority", func(c *Config) {
+			c.Nodes[0].Node.CertificateAuthority = "ca.pem"
+		}, "certificateAuthority must be an absolute path"},
+		{"TLS settings on an http server", func(c *Config) {
+			c.Nodes[0].Node.Server = "http://pve:8006"
+			c.Nodes[0].Node.TLSServerName = "pve"
+		}, "need an https server"},
+		{"pin of the wrong length", func(c *Config) {
+			c.Nodes[0].Node.PinnedSHA256 = []string{"abcd"}
+		}, "pinnedSHA256"},
+		{"pin that is not hex", func(c *Config) {
+			c.Nodes[0].Node.PinnedSHA256 = []string{strings.Repeat("zz", 32)}
+		}, "pinnedSHA256"},
+		{"header without a name", func(c *Config) {
+			c.Nodes[0].Node.Headers = []Header{{Value: "x"}}
+		}, "header name"},
+		{"header name with a space", func(c *Config) {
+			c.Nodes[0].Node.Headers = []Header{{Name: "X Bad", Value: "x"}}
+		}, "header name"},
+		{"header with neither value nor valueFrom", func(c *Config) {
+			c.Nodes[0].Node.Headers = []Header{{Name: "X-A"}}
+		}, "set value or valueFrom"},
+		{"header with both value and valueFrom", func(c *Config) {
+			c.Nodes[0].Node.Headers = []Header{{Name: "X-A", Value: "x", ValueFrom: "env:A"}}
+		}, "set value or valueFrom"},
+		{"header with a bad reference", func(c *Config) {
+			c.Nodes[0].Node.Headers = []Header{{Name: "X-A", ValueFrom: "A"}}
+		}, "not a secret reference"},
+		{"header value with a comma", func(c *Config) {
+			c.Nodes[0].Node.Headers = []Header{{Name: "X-A", Value: "a,b"}}
+		}, "comma"},
+		{"header value with a newline", func(c *Config) {
+			c.Nodes[0].Node.Headers = []Header{{Name: "X-A", Value: "a\r\nX-B: c"}}
+		}, "line break"},
+		{"header pvectl sets itself", func(c *Config) {
+			c.Nodes[0].Node.Headers = []Header{{Name: "authorization", Value: "x"}}
+		}, "set by pvectl"},
+		{"duplicate header names", func(c *Config) {
+			c.Nodes[0].Node.Headers = []Header{{Name: "X-A", Value: "1"}, {Name: "x-a", Value: "2"}}
+		}, "duplicate header"},
 	}
 
 	for _, tt := range tests {

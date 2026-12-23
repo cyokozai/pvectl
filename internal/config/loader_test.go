@@ -278,6 +278,55 @@ current-context: ""
 	}
 }
 
+// The connection settings of #81 come back as written after a save
+// that does not change them.
+func TestSaveKeepsConnectionSettings(t *testing.T) {
+	const original = `apiVersion: v1
+kind: Config
+users:
+  - name: a
+    user:
+      token: a@pam!x=y
+nodes:
+  - name: n
+    node:
+      server: https://h:8006
+      certificateAuthority: /etc/pvectl/ca.pem
+      tlsServerName: pve.internal
+      pinnedSHA256:
+        # the self-signed one
+        - AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89
+      headers:
+        - name: CF-Access-Client-Id
+          valueFrom: file:/run/secrets/cf-id # id
+        - name: CF-Access-Client-Secret
+          valueFrom: env:CF_SECRET
+contexts:
+  - name: c
+    context:
+      user: a
+      node: n
+current-context: ""
+`
+	path := writeTempConfig(t, original)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	cfg.CurrentContext = "c"
+	if err := Save(cfg, path); err != nil {
+		t.Fatal(err)
+	}
+	want := strings.Replace(original, `current-context: ""`, "current-context: c", 1)
+	data, _ := os.ReadFile(path)
+	if string(data) != want {
+		t.Errorf("saved file:\n%s\nwant:\n%s", data, want)
+	}
+}
+
 // A file holding only comments gets the config below them.
 func TestSaveKeepsCommentOnlyFile(t *testing.T) {
 	path := writeTempConfig(t, "# written by hand\n")

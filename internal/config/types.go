@@ -21,6 +21,30 @@ type NamedNode struct {
 type Node struct {
 	Server                string `yaml:"server"`
 	InsecureSkipTLSVerify bool   `yaml:"insecureSkipTLSVerify,omitempty"`
+	// CertificateAuthority is the absolute path of a PEM file whose
+	// certificates are the only roots trusted for this server, in place
+	// of the system's.
+	CertificateAuthority string `yaml:"certificateAuthority,omitempty"`
+	// TLSServerName is the name the certificate is checked against (and
+	// sent as SNI) instead of the host in Server.
+	TLSServerName string `yaml:"tlsServerName,omitempty"`
+	// PinnedSHA256 lists SHA-256 fingerprints of the server's own
+	// certificate, hex with or without colons. The certificate must
+	// match one. Without CertificateAuthority the pin replaces the
+	// chain and host name check, which is what a self-signed PVE needs.
+	PinnedSHA256 []string `yaml:"pinnedSHA256,omitempty"`
+	// Headers are sent with every request, e.g. a Cloudflare Access
+	// service token.
+	Headers []Header `yaml:"headers,omitempty"`
+}
+
+// Header is one extra HTTP request header. Exactly one of Value and
+// ValueFrom is set; ValueFrom points at a secret instead of carrying it
+// (env:NAME or file:/path, as passwordFrom in a manifest).
+type Header struct {
+	Name      string `yaml:"name"`
+	Value     string `yaml:"value,omitempty"`
+	ValueFrom string `yaml:"valueFrom,omitempty"`
 }
 
 // NamedUser associates a name with user credentials.

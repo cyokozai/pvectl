@@ -24,6 +24,10 @@ var knownKeys = keySet{
 		"node": keySet{
 			"server":                nil,
 			"insecureSkipTLSVerify": nil,
+			"certificateAuthority":  nil,
+			"tlsServerName":         nil,
+			"pinnedSHA256":          nil,
+			"headers":               keySet{"name": nil, "value": nil, "valueFrom": nil},
 		},
 	},
 	"contexts": keySet{
@@ -124,8 +128,12 @@ func mergeValue(dst, src *yaml.Node, known keySet) *yaml.Node {
 		if dst.Value == src.Value && dst.ShortTag() == src.ShortTag() {
 			return dst
 		}
+		// Quotes the person chose stay; quotes an empty string needed
+		// do not.
+		keepQuotes := dst.Style&(yaml.DoubleQuotedStyle|yaml.SingleQuotedStyle) != 0 &&
+			dst.Value != "" && src.ShortTag() == "!!str"
 		dst.Value, dst.Tag = src.Value, src.Tag
-		if dst.Style&(yaml.DoubleQuotedStyle|yaml.SingleQuotedStyle) == 0 || src.Tag != "!!str" {
+		if !keepQuotes {
 			dst.Style = src.Style
 		}
 		return dst
@@ -137,6 +145,8 @@ func mergeValue(dst, src *yaml.Node, known keySet) *yaml.Node {
 			mergeNamed(dst, src, known)
 			return dst
 		}
+		mergeScalars(dst, src)
+		return dst
 	}
 	keepComments(src, dst)
 	return src
@@ -168,11 +178,35 @@ func mergeNamed(dst, src *yaml.Node, known keySet) {
 			out = append(out, item)
 		}
 	}
-	dst.Content = out
-	if len(out) > 0 {
-		// An empty list was written as []; entries need block style.
-		dst.Style &^= yaml.FlowStyle
+	setItems(dst, out)
+}
+
+// mergeScalars sets a list of plain values (pinnedSHA256): an item
+// that is still there keeps its node, and with it its comments.
+func mergeScalars(dst, src *yaml.Node) {
+	old := map[string][]*yaml.Node{}
+	for _, item := range dst.Content {
+		old[item.Value] = append(old[item.Value], item)
 	}
+	out := make([]*yaml.Node, 0, len(src.Content))
+	for _, item := range src.Content {
+		if kept := old[item.Value]; len(kept) > 0 && kept[0].Kind == yaml.ScalarNode {
+			out = append(out, kept[0])
+			old[item.Value] = kept[1:]
+			continue
+		}
+		out = append(out, item)
+	}
+	setItems(dst, out)
+}
+
+// setItems replaces a sequence's items. An empty list was written as
+// [], which entries added to it should not inherit.
+func setItems(seq *yaml.Node, items []*yaml.Node) {
+	if len(seq.Content) == 0 && len(items) > 0 {
+		seq.Style &^= yaml.FlowStyle
+	}
+	seq.Content = items
 }
 
 func entryName(item *yaml.Node) string {

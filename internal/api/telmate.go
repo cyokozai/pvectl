@@ -39,7 +39,7 @@ func newTelmateClient(ctx context.Context, node config.Node, user config.User, o
 		timeout = DefaultTaskTimeout
 	}
 
-	tlsConfig := &tls.Config{InsecureSkipVerify: node.InsecureSkipTLSVerify} //nolint:gosec // explicit opt-in via config
+	tlsConfig := opts.tlsOr(&tls.Config{InsecureSkipVerify: node.InsecureSkipTLSVerify}) //nolint:gosec // explicit opt-in via config
 
 	log := opts.Logger
 	// The credentials go to the logger before the first request, so no
@@ -52,7 +52,7 @@ func newTelmateClient(ctx context.Context, node config.Node, user config.User, o
 	// http.Client is nil below -v=6, so the default path is exactly the
 	// one the SDK builds for itself.
 	const sdkDebug = false
-	client, err := proxmox.NewClient(apiURL, newHTTPClient(tlsConfig, log), "", tlsConfig, "", int(timeout.Seconds()), sdkDebug)
+	client, err := proxmox.NewClient(apiURL, newHTTPClient(tlsConfig, log), opts.httpHeaders, tlsConfig, "", int(timeout.Seconds()), sdkDebug)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create API client for %s: %w", node.Server, err)
 	}

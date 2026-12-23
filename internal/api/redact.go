@@ -42,12 +42,31 @@ var sensitiveKeys = map[string]bool{
 	"token":               true,
 }
 
+// credentialWords mark a header name as carrying a credential, for the
+// headers a config adds (#81) such as CF-Access-Client-Secret or
+// X-API-Key. Their values are also registered with the logger's sweep,
+// which skips values too short to mask safely; the name catches those.
+var credentialWords = []string{"secret", "token", "key", "auth", "password", "session"}
+
+func isSensitiveHeader(name string) bool {
+	lower := strings.ToLower(name)
+	if sensitiveHeaders[lower] {
+		return true
+	}
+	for _, w := range credentialWords {
+		if strings.Contains(lower, w) {
+			return true
+		}
+	}
+	return false
+}
+
 // redactHeaders renders a header set as sorted "Name: value" lines with
 // credential values masked.
 func redactHeaders(h http.Header) []string {
 	lines := make([]string, 0, len(h))
 	for name, values := range h {
-		if sensitiveHeaders[strings.ToLower(name)] {
+		if isSensitiveHeader(name) {
 			lines = append(lines, name+": "+verbose.Redacted)
 			continue
 		}

@@ -118,6 +118,22 @@ func newConfigViewCmd(f *cliopt.Factory) *cobra.Command {
 					masked.Users[i].User.Password = "REDACTED"
 				}
 			}
+			// A header value may be a credential (#81); a valueFrom
+			// reference only names where it lives and is shown.
+			masked.Nodes = make([]config.NamedNode, len(cfg.Nodes))
+			copy(masked.Nodes, cfg.Nodes)
+			for i := range masked.Nodes {
+				headers := make([]config.Header, len(masked.Nodes[i].Node.Headers))
+				copy(headers, masked.Nodes[i].Node.Headers)
+				for j := range headers {
+					if headers[j].Value != "" {
+						headers[j].Value = "REDACTED"
+					}
+				}
+				if len(headers) > 0 {
+					masked.Nodes[i].Node.Headers = headers
+				}
+			}
 			data, err := yaml.Marshal(&masked)
 			if err != nil {
 				return err

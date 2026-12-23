@@ -54,6 +54,12 @@ func (c *Config) Validate() error {
 		if u.Scheme != "http" && u.Scheme != "https" {
 			errs = append(errs, fmt.Sprintf("node %q: server URL scheme must be http or https, got %q", n.Name, u.Scheme))
 		}
+		for _, e := range n.Node.validateTLS(u.Scheme) {
+			errs = append(errs, fmt.Sprintf("node %q: %s", n.Name, e))
+		}
+		for _, e := range validateHeaders(n.Node.Headers) {
+			errs = append(errs, fmt.Sprintf("node %q: %s", n.Name, e))
+		}
 	}
 
 	contexts := map[string]bool{}
