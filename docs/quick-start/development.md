@@ -18,7 +18,7 @@ pvectl の開発環境構築から動作確認、ローカルへのバイナリ�
 git clone https://github.com/cyokozai/pvectl.git
 cd pvectl
 
-# 開発コンテナを起動（golang:1.27.1-alpine + goimports + golangci-lint v2.13.2）
+# 開発コンテナを起動（golang:1.27.4-alpine + goimports + golangci-lint v2.13.2）
 make dev-up
 ```
 
@@ -69,8 +69,8 @@ docker compose exec dev ./pvectl apply -f examples/multi.yaml -f examples/vm-clo
 
 ### 2-4. 実クラスタへの接続確認（任意）
 
-`~/.pvectl/config` を用意し（形式は [examples/config.yaml](../../examples/config.yaml)、
-書き方は [quick-start §2](README.md)）、
+`~/.pvectl/config` を用意し（対話式の `pvectl config init` で作るか、形式は
+[examples/config.yaml](../../examples/config.yaml) と [quick-start §2](README.md) を見て手で書く）、
 コンテナにマウントして読み取り系から確認する:
 
 ```bash
@@ -83,7 +83,22 @@ docker compose run --rm -v ~/.pvectl:/root/.pvectl:ro dev ./pvectl diff -f examp
 
 ## 3. ローカルへのインストール
 
-### 方法 A: コンテナでクロスビルドして配置（ホストに Go 不要・推奨）
+### 方法 A: `make install`（ホストに Go 不要・推奨）
+
+ホストの OS とアーキテクチャ（`uname -s` / `uname -m`）を見て、開発コンテナの中で
+クロスビルドし、`$PREFIX/bin/pvectl`（既定は `~/.local/bin`）に入れる。
+先に `make dev-up` で開発コンテナを起動しておく。コンテナを使わずホストの Go でビルドするときは `HOST=1` を付ける。
+
+```bash
+make install                      # ビルドして $PREFIX/bin に入れ、pvectl version を表示
+make update                       # 手元のソースで入れ直す。旧版は pvectl.bak に 1 世代残す（git pull は自分で行う）
+make uninstall                    # pvectl と pvectl.bak を消す。~/.pvectl は残す
+make install PREFIX=$HOME/tools   # 入れる先を変える（$HOME/tools/bin）（update / uninstall も同じ PREFIX を付ける）
+```
+
+`make update` は未導入だとエラーになる（`PREFIX` の指定違いを隠さないため）。
+
+### 方法 B: コンテナでクロスビルドして手で配置
 
 ```bash
 # macOS (Apple Silicon) 向けバイナリをコンテナ内でビルド
@@ -97,10 +112,10 @@ install -m 0755 pvectl-darwin ~/.local/bin/pvectl && rm pvectl-darwin
 
 Intel Mac は `GOARCH=amd64`、Linux は `GOOS=linux`。
 
-### 方法 B: ホストの Go でインストール
+### 方法 C: ホストの Go でインストール
 
 ```bash
-go install github.com/cyokozai/pvectl/cmd/pvectl@latest   # 公開後
+go install github.com/cyokozai/pvectl/cmd/pvectl@latest
 # または手元のソースから: go install ./cmd/pvectl  (→ $GOPATH/bin)
 ```
 
@@ -128,7 +143,7 @@ pvectl <TAB>                      # サブコマンドが補完される
 ## 4. アンインストール / 後片付け
 
 ```bash
-rm ~/.local/bin/pvectl            # ローカルバイナリ
+make uninstall                    # `make install` で入れたバイナリ（方法 B・C で入れたものは rm ~/.local/bin/pvectl など）
 make dev-down                     # コンテナ停止
 docker compose down -v            # キャッシュボリュームも削除する場合
 ```

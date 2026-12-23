@@ -70,7 +70,7 @@ pvectl apply -f ct.yaml
 | `mountPoints[]` | `name` (`mp0`, `mp1`, …), `storage`, `size`, `path`. Same growth rules as `rootfs` |
 | `networks[]` | `name` (`net0`, …), `bridge`, and optionally `interface`, `ip`, `gw`, `tag`, `hwaddr` |
 | `nameserver` | |
-| `features` | `nesting`, `keyctl`, `fuse`, `mknod`. Only the flags written are managed |
+| `features` | `nesting`, `keyctl`, `fuse`, `mknod`. Only the flags written are managed. Everything except `nesting` can be written only as root@pam, so an API token cannot set `keyctl`, `fuse` or `mknod` ([ADR-011](../adr/ADR-011-iac-scope-layout-and-privileges.md); not yet confirmed on a live node) |
 | `root` | `passwordFrom`, `sshKeys`. Create-only and write-only (see below) |
 | `runStrategy` | `Manual` (default), `Always`, `Halted`, as for a VM. Power only; never touches `onboot` |
 | `startOnBoot` | `true` / `false` sets `onboot`; omitted leaves it unmanaged, as for a VM |

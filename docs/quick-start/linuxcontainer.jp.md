@@ -71,7 +71,7 @@ pvectl apply -f ct.yaml
 | `mountPoints[]` | `name`（`mp0`、`mp1` …）、`storage`、`size`、`path`。広げ方は `rootfs` と同じ |
 | `networks[]` | `name`（`net0` …）、`bridge`。任意で `interface`、`ip`、`gw`、`tag`、`hwaddr` |
 | `nameserver` | |
-| `features` | `nesting`、`keyctl`、`fuse`、`mknod`。書いたフラグだけを管理する |
+| `features` | `nesting`、`keyctl`、`fuse`、`mknod`。書いたフラグだけを管理する。`nesting` 以外は root@pam でしか書けないため、API トークンでは `keyctl`・`fuse`・`mknod` を設定できない（[ADR-011](../adr/ADR-011-iac-scope-layout-and-privileges.md) の調査による。実機では未確認） |
 | `root` | `passwordFrom`、`sshKeys`。作成時だけ送り、読み出さない（後述） |
 | `runStrategy` | VM と同じく `Manual`（既定）・`Always`・`Halted`。電源だけを扱い、`onboot` には触らない |
 | `startOnBoot` | VM と同じく `true` / `false` で `onboot` を決める。省略すると管理しない |
