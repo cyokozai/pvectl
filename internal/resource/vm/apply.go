@@ -247,7 +247,13 @@ func (h *Handler) applyUpdate(ctx context.Context, c api.Client, name string, sp
 	var summary *api.GuestSummary
 	if spec.Pool != "" {
 		var err error
-		if summary, err = h.summaryByID(ctx, c, ref.VMID); err != nil {
+		summary, err = h.summaryByID(ctx, c, ref.VMID)
+		switch {
+		case errors.Is(err, api.ErrNotFound):
+			// No row yet for a VM created a moment ago (#129).
+			warnings = append(warnings, fmt.Sprintf("spec.pool %q was not checked: the cluster does not list vmid %d yet",
+				spec.Pool, ref.VMID))
+		case err != nil:
 			return nil, err
 		}
 	}

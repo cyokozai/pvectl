@@ -81,4 +81,14 @@ func TestApplyPinnedVMIDUnlistedContainer(t *testing.T) {
 			t.Errorf("warnings = %q, want spec.pool reported as not checked", got)
 		}
 	})
+	t.Run("declared pool without spec.vmid", func(t *testing.T) {
+		doc := strings.Replace(existing(2, "8G"), "  vmid: 200\n", "", 1)
+		res, err := apply(t, unlistedPinnedFake(), doc, resource.DryRunNone)
+		if err != nil {
+			t.Fatalf("Apply() error = %v", err)
+		}
+		if got := strings.Join(res.Warnings, "\n"); res.Action != resource.ActionUnchanged || !strings.Contains(got, "spec.pool") {
+			t.Errorf("action = %s, warnings = %q", res.Action, got)
+		}
+	})
 }

@@ -87,4 +87,14 @@ func TestApplyPinnedVMIDUnlistedGuest(t *testing.T) {
 			t.Errorf("warnings = %q, want spec.pool reported as not checked", got)
 		}
 	})
+	t.Run("declared pool without spec.vmid", func(t *testing.T) {
+		doc := strings.Replace(existingVMManifest, "  vmid: 100\n", "  pool: web\n", 1)
+		res, err := apply(t, unlistedPinnedFake(), doc, resource.ApplyOptions{})
+		if err != nil {
+			t.Fatalf("Apply() error = %v", err)
+		}
+		if got := strings.Join(res.Warnings, "\n"); res.Action != resource.ActionUnchanged || !strings.Contains(got, "spec.pool") {
+			t.Errorf("action = %s, warnings = %q", res.Action, got)
+		}
+	})
 }

@@ -215,16 +215,23 @@ func (h *Handler) applyUpdate(ctx context.Context, c api.Client, name string, sp
 	// Fetched only when the manifest declares one. The power state is
 	// not taken from it: see plannedPower.
 	var summary *api.GuestSummary
+	var unchecked []string
 	if spec.Pool != "" {
 		var err error
-		if summary, err = summaryByID(ctx, c, ref.VMID); err != nil {
+		summary, err = summaryByID(ctx, c, ref.VMID)
+		switch {
+		case errors.Is(err, api.ErrNotFound):
+			// No row yet for a container created a moment ago (#129).
+			unchecked = append(unchecked, fmt.Sprintf("spec.pool %q was not checked: the cluster does not list vmid %d yet",
+				spec.Pool, ref.VMID))
+		case err != nil:
 			return nil, err
 		}
 	}
 	if err := checkCreateOnly(name, spec, summary); err != nil {
 		return nil, err
 	}
-	warnings := updateWarnings(name, spec)
+	warnings := append(updateWarnings(name, spec), unchecked...)
 
 	desired := desiredParams(name, spec)
 	current, err := c.LxcConfig(ctx, ref)
@@ -298,6 +305,12 @@ func (h *Handler) resolveRef(ctx context.Context, c api.Client, name string, spe
 			// taken by another container, or apply would duplicate it.
 			existing, findErr := h.findLxc(ctx, c, name)
 			if findErr == nil {
+				// The container found by name can be the pinned one itself:
+				// created a moment ago, it is on its node's list but not
+				// yet in the cluster list read above (#129).
+				if existing.VMID == *spec.VMID {
+					return refOf(existing), nil
+				}
 				return nil, fmt.Errorf("linuxcontainer %q already exists as vmid %d, but the manifest declares vmid %d",
 					name, existing.VMID, *spec.VMID)
 			}
