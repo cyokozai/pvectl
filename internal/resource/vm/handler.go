@@ -403,6 +403,12 @@ func (h *Handler) resolveRef(ctx context.Context, c api.Client, name string, spe
 			// taken by another VM, or apply would duplicate it.
 			existing, findErr := h.findQemu(ctx, c, name)
 			if findErr == nil {
+				// The VM found by name can be the pinned one itself:
+				// created a moment ago, it is on its node's list but not
+				// yet in the cluster list read above (#129).
+				if existing.VMID == *spec.VMID {
+					return summaryRef(existing), nil
+				}
 				return nil, fmt.Errorf("virtualmachine %q already exists as vmid %d, but the manifest declares vmid %d",
 					name, existing.VMID, *spec.VMID)
 			}

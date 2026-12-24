@@ -1,0 +1,94 @@
+package lxc
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/cyokozai/pvectl/internal/api"
+	"github.com/cyokozai/pvectl/internal/api/apitest"
+	"github.com/cyokozai/pvectl/internal/resource"
+)
+
+// unlistedPinnedFake is templateFake within a second or two of vmid 200
+// ("web-01") being created: /cluster/resources has no row for it yet,
+// while the node's container list already has it (#119).
+func unlistedPinnedFake() *apitest.Fake {
+	f := templateFake()
+	f.Nodes = []api.NodeSummary{{Name: "pve1", Status: "online"}, {Name: "pve2", Status: "online"}}
+	f.Unlist(200)
+	return f
+}
+
+// The guest found by name is the one the manifest pins: that is an
+// update of it, not a name taken by another container (#129).
+func TestApplyPinnedVMIDUnlistedContainer(t *testing.T) {
+	writes := func(f *apitest.Fake) int {
+		return len(f.LxcUpdates) + len(f.LxcCreates) + len(f.Raws) + len(f.Starts) + len(f.Stops)
+	}
+	for _, m := range []resource.DryRunMode{resource.DryRunNone, resource.DryRunServer} {
+		t.Run("unchanged/dry-run "+string(m), func(t *testing.T) {
+			f := unlistedPinnedFake()
+			res, err := apply(t, f, existing(2, "8G"), m)
+			if err != nil {
+				t.Fatalf("Apply() error = %v, want the unlisted container unchanged", err)
+			}
+			if res.Action != resource.ActionUnchanged || writes(f) != 0 {
+				t.Errorf("action = %s, diff = %+v, writes = %d", res.Action, res.Diff, writes(f))
+			}
+		})
+	}
+	t.Run("changed", func(t *testing.T) {
+		f := unlistedPinnedFake()
+		res, err := apply(t, f, existing(4, "8G"), resource.DryRunNone)
+		if err != nil {
+			t.Fatalf("Apply() error = %v, want the unlisted container updated", err)
+		}
+		if res.Action != resource.ActionConfigured || len(f.LxcUpdates) != 1 || len(f.LxcCreates) != 0 {
+			t.Errorf("action = %s, updates = %+v, creates = %+v", res.Action, f.LxcUpdates, f.LxcCreates)
+		}
+	})
+	t.Run("diff", func(t *testing.T) {
+		d, err := NewHandler().Diff(context.Background(), unlistedPinnedFake(), manifest(t, existing(4, "8G")))
+		if err != nil {
+			t.Fatalf("Diff() error = %v", err)
+		}
+		if len(d.Entries) != 1 || d.Entries[0].Key != "cores" {
+			t.Errorf("Diff() = %+v, want cores only", d)
+		}
+	})
+	t.Run("another vmid is still a taken name", func(t *testing.T) {
+		f := unlistedPinnedFake()
+		doc := strings.Replace(existing(2, "8G"), "vmid: 200", "vmid: 350", 1)
+		_, err := apply(t, f, doc, resource.DryRunNone)
+		if err == nil || !strings.Contains(err.Error(), "already exists as vmid 200") {
+			t.Fatalf("Apply() error = %v, want the name reported as taken", err)
+		}
+		if writes(f) != 0 {
+			t.Errorf("writes = %d, want none", writes(f))
+		}
+	})
+	// The pool is only in the cluster row, so it cannot be checked yet.
+	// The apply goes on and says so.
+	t.Run("declared pool is reported as unchecked", func(t *testing.T) {
+		f := unlistedPinnedFake()
+		// existing() declares pool: lab.
+		res, err := apply(t, f, existing(2, "8G"), resource.DryRunNone)
+		if err != nil {
+			t.Fatalf("Apply() error = %v", err)
+		}
+		if got := strings.Join(res.Warnings, "\n"); !strings.Contains(got, "spec.pool") || !strings.Contains(got, "not checked") {
+			t.Errorf("warnings = %q, want spec.pool reported as not checked", got)
+		}
+	})
+	t.Run("declared pool without spec.vmid", func(t *testing.T) {
+		doc := strings.Replace(existing(2, "8G"), "  vmid: 200\n", "", 1)
+		res, err := apply(t, unlistedPinnedFake(), doc, resource.DryRunNone)
+		if err != nil {
+			t.Fatalf("Apply() error = %v", err)
+		}
+		if got := strings.Join(res.Warnings, "\n"); res.Action != resource.ActionUnchanged || !strings.Contains(got, "spec.pool") {
+			t.Errorf("action = %s, warnings = %q", res.Action, got)
+		}
+	})
+}
