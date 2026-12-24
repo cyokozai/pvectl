@@ -215,6 +215,7 @@ exit code に変える。そのため、パイプラインの中の `apply` が�
 `-f` は繰り返し指定でき、ファイル・ディレクトリ・`-`（標準入力）を受け付ける。
 
 ```bash
+pvectl get                            # 種類なし: 使える種類と短縮名を出して終了コード 1
 pvectl get vms -o wide
 pvectl get vm web-server -o yaml      # 往復する: これを apply すると unchanged
 pvectl apply -f a.yaml -f b.yaml
@@ -247,10 +248,16 @@ NAME              VMID   NODE   STATUS    vCPUS   MEMORY
 web               120    pve1   running   4       2048Mi
 
 $ pvectl get vm -o wide
-NAME   VMID   NODE   STATUS    vCPUS   MEMORY   UPTIME   CPU%   MEM-USED   DISK     NETIN   NETOUT   HA        LOCK   POOL   IP                MODEL          MAC                                   BRIDGE        VLAN   FW       TAGS
-web    120    pve1   running   4       2048Mi   1h0m     12%    1.0Gi      32.0Gi   3.0Gi   512Mi    started   -      -      192.0.2.10 (+2)   virtio,e1000   BC:24:11:00:00:01,BC:24:11:00:00:02   vmbr0,vmbr1   30,-   on,off
-off    122    pve2   stopped   4       4096Mi   -        -      -          16.0Gi   -       -        -         -      lab    <stopped>         virtio         BC:24:11:00:00:04                     vmbr0         -      off
+NAME   VMID   NODE   STATUS    vCPUS   MEMORY   UPTIME   CPU%   MEM-USED   DISK     NETIN   NETOUT   HA        LOCK   POOL   TEMPLATE   IP                MODEL          MAC                                   BRIDGE        VLAN   FW       TAGS
+web    120    pve1   running   4       2048Mi   1h0m     12%    1.0Gi      32.0Gi   3.0Gi   512Mi    started   -      -      -          192.0.2.10 (+2)   virtio,e1000   BC:24:11:00:00:01,BC:24:11:00:00:02   vmbr0,vmbr1   30,-   on,off
+off    122    pve2   stopped   4       4096Mi   -        -      -          16.0Gi   -       -        -         -      lab    -          <stopped>         virtio         BC:24:11:00:00:04                     vmbr0         -      off
+base   100    pve1   stopped   1       512Mi    -        -      -          8.0Gi    -       -        -         -      -      true       <stopped>         virtio         BC:24:11:00:00:09                     vmbr0         -      off
 ```
+
+- `TEMPLATE` は、テンプレートに変換した VM（コンテナ）で `true`、そうでなければ `-`。
+  テンプレートは `clone` の元になる停止中のゲストで、この列が無いと普通の停止中のゲストと
+  見分けが付かない。`-o yaml` と `-o json` は同じ事実を `status.template: true` で出し、
+  `describe` は `Template: true` を出す。読み取り専用で、`apply` は `status` を無視する
 
 - `vCPUS` はクラスタが数える仮想 CPU の数（ソケット数 × コア数。`vcpus` を設定していればその値）
 - NIC が複数あると、`MODEL` から `FW` までの列は NIC ごとの値を `net0`、`net1`、… の順に

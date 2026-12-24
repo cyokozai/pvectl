@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/spf13/cobra"
 
@@ -17,8 +18,13 @@ func newGetCmd(f *cliopt.Factory, reg *resource.Registry) *cobra.Command {
 		Example: `  pvectl get vm
   pvectl get vm web-server -o yaml
   pvectl get vms -o wide`,
-		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 0 {
+				// Like kubectl: name the types and exit non-zero, without
+				// reading the config or calling the API (#79).
+				return fmt.Errorf("you must specify the type of resource to get; the types are:\n\n%s\nexample: pvectl get vm",
+					reg.KindTable())
+			}
 			h, err := reg.Lookup(args[0])
 			if err != nil {
 				return err

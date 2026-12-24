@@ -170,3 +170,16 @@ func TestRegistryKinds(t *testing.T) {
 		t.Errorf("Kinds() = %v, want sorted [Container VirtualMachine]", kinds)
 	}
 }
+
+func TestRegistryKindTable(t *testing.T) {
+	r := NewRegistry()
+	r.Register(vmStub())
+	r.Register(stubHandler{gvk: runtime.GVK{Group: "pve.io", Version: "v1alpha1", Kind: "Container"}, aliases: []string{"lxc", "ct"}})
+
+	want := "  KIND            NAMES\n" +
+		"  Container       lxc, ct\n" +
+		"  VirtualMachine  vm, vms, virtualmachine, virtualmachines\n"
+	if got := r.KindTable(); got != want {
+		t.Errorf("KindTable() =\n%s\nwant\n%s", got, want)
+	}
+}

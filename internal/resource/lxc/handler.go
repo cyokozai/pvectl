@@ -79,6 +79,12 @@ func (h *Handler) Columns(bool) []printer.Column {
 		{Name: "HA", WideOnly: true, Extract: func(o printer.Object) string { return guestnet.OrDash(ct(o).Status.HA) }},
 		{Name: "LOCK", WideOnly: true, Extract: func(o printer.Object) string { return guestnet.OrDash(ct(o).Status.Lock) }},
 		{Name: "POOL", WideOnly: true, Extract: func(o printer.Object) string { return guestnet.OrDash(ct(o).Status.Pool) }},
+		{Name: "TEMPLATE", WideOnly: true, Extract: func(o printer.Object) string {
+			if ct(o).Status.Template {
+				return "true"
+			}
+			return "-"
+		}},
 		{Name: "IP", WideOnly: true, Extract: func(o printer.Object) string { return ct(o).ipCell() }},
 		{Name: "MAC", WideOnly: true, Extract: ctNICs(func(n NetworkStatus) string { return n.MACAddress })},
 		{Name: "BRIDGE", WideOnly: true, Extract: ctNICs(func(n NetworkStatus) string { return n.Bridge })},
