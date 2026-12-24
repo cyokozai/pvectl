@@ -3,7 +3,7 @@ FROM golang:1.27.5-alpine AS dev
 
 RUN apk add --no-cache git curl bash build-base && \
     go install golang.org/x/tools/cmd/goimports@latest && \
-    curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/HEAD/install.sh | sh -s -- -b /go/bin v2.13.2
+    curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/HEAD/install.sh | sh -s -- -b /go/bin v2.16.0
 
 WORKDIR /workspace
 
