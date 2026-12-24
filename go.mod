@@ -1,6 +1,6 @@
 module github.com/cyokozai/pvectl
 
-go 1.27.1
+go 1.27.5
 
 require (
 	github.com/Telmate/proxmox-api-go v0.0.0-20260914192510-57a492a8ca45
