@@ -376,7 +376,7 @@ func namelessByConfig(ctx context.Context, c api.Client, guests []api.GuestSumma
 		if guests[i].Name != "" || guests[i].Type != "lxc" {
 			continue
 		}
-		named, err := nameFromConfig(ctx, c, &guests[i])
+		named, err := nameFromConfig(ctx, c, &guests[i], name)
 		switch {
 		case errors.Is(err, api.ErrNotFound):
 			continue

@@ -283,7 +283,7 @@ func (h *Handler) resolveRef(ctx context.Context, c api.Client, name string, spe
 		if err == nil {
 			// A config read failure is returned as it is: ErrNotFound
 			// here must not fall through to the create branch below.
-			if owner, err = nameFromConfig(ctx, c, owner); err != nil {
+			if owner, err = nameFromConfig(ctx, c, owner, name); err != nil {
 				return nil, err
 			}
 		}
@@ -348,22 +348,27 @@ func (h *Handler) Diff(ctx context.Context, c api.Client, obj *runtime.Unstructu
 	return &d, nil
 }
 
-// nameFromConfig fills in the name of a container whose cluster row
-// has none. pvestatd refreshes /cluster/resources only every few
-// seconds, so a container created moments ago is listed without a
-// name; its config already carries the hostname (#111). Rows that have
-// a name, and guests of another kind, are returned as they are,
-// without the extra GET.
-func nameFromConfig(ctx context.Context, c api.Client, owner *api.GuestSummary) (*api.GuestSummary, error) {
-	if owner.Name != "" || owner.Type != "lxc" {
+// nameFromConfig names a container by the hostname in its config when
+// the cluster row does not carry want. pvestatd refreshes
+// /cluster/resources only every few seconds, so a container created
+// moments ago is listed without a name (#111) or under Proxmox's
+// placeholder "CT<vmid>" (#127); its config is not behind. A row named
+// want, and a guest of another kind, are returned as they are, without
+// the extra GET, and so is the row of a config that has no hostname.
+func nameFromConfig(ctx context.Context, c api.Client, owner *api.GuestSummary, want string) (*api.GuestSummary, error) {
+	if owner.Name == want || owner.Type != "lxc" {
 		return owner, nil
 	}
 	cfg, err := c.LxcConfig(ctx, refOf(owner))
 	if err != nil {
 		return nil, err
 	}
+	hostname, _ := cfg["hostname"].(string)
+	if hostname == "" {
+		return owner, nil
+	}
 	named := *owner
-	named.Name, _ = cfg["hostname"].(string)
+	named.Name = hostname
 	return &named, nil
 }
 
