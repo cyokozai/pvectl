@@ -175,7 +175,8 @@ Both the named and the unnamed form round-trip: applying the output reports
 `yaml` and `json` additionally read each container's config, and the
 addresses of each running one from `GET /nodes/{node}/lxc/{vmid}/interfaces`
 (no agent needed), in parallel. The wide table adds the same columns as for a
-VM except `MODEL` (a container NIC is always veth), and the yaml carries them
+VM except `MODEL` (a container NIC is always veth), including `TEMPLATE`
+(`true` for a container converted to a template), and the yaml carries them
 under `status`, which apply ignores (see [README.md](README.md#what-get-reads-per-output-format)).
 
 ## exec and migrate
