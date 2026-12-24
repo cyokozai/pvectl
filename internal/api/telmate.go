@@ -52,7 +52,9 @@ func newTelmateClient(ctx context.Context, node config.Node, user config.User, o
 	// http.Client is nil below -v=6, so the default path is exactly the
 	// one the SDK builds for itself.
 	const sdkDebug = false
-	client, err := proxmox.NewClient(apiURL, newHTTPClient(tlsConfig, log), "", tlsConfig, "", int(timeout.Seconds()), sdkDebug)
+	// withoutRefusalRetry stops the SDK repeating a 401 or 403 (see
+	// noRetryTransport).
+	client, err := proxmox.NewClient(apiURL, withoutRefusalRetry(newHTTPClient(tlsConfig, log), tlsConfig), "", tlsConfig, "", int(timeout.Seconds()), sdkDebug)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create API client for %s: %w", node.Server, err)
 	}
