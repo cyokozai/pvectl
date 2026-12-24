@@ -214,9 +214,9 @@ func normalizeTags(s string) string {
 }
 
 // encodeSSHKeys renders keys in the "urlencoded" format of qemu-server's
-// sshkeys, as Proxmox VE's own encoder does: every byte but letters,
-// digits and -_.!~*'() becomes %XX. url.PathEscape is not enough, it
-// leaves "+" and others that the API rejects.
+// sshkeys: every byte but letters, digits and -_.!~*'() becomes %XX.
+// url.PathEscape is not enough, it leaves "+" and others that the API
+// rejects.
 func encodeSSHKeys(s string) string {
 	const unreserved = "-_.!~*'()"
 	var b strings.Builder

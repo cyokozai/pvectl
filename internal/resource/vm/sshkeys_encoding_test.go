@@ -21,9 +21,9 @@ const (
 // rxPVEURLEncoded is the "urlencoded" format of qemu-server's sshkeys.
 var rxPVEURLEncoded = regexp.MustCompile(`^[-%a-zA-Z0-9_.!~*'()]*$`)
 
-// pveEncodedPlusKeys is plusKeyA and plusKeyB as Proxmox VE's own
-// encoder (URI::Escape::uri_escape, then "-_.!~*'()" unescaped) writes
-// them.
+// pveEncodedPlusKeys is plusKeyA and plusKeyB written out by hand in
+// that format. They hold none of "!*'()", so encoders that escape those
+// and encoders that keep them agree.
 const pveEncodedPlusKeys = "ssh-ed25519%20AAAA%2BFAKE%2FKEY%2BA%3D%3D%20user%2Ba%40example.test" +
 	"%0Assh-ed25519%20AAAAFAKE%2BKEY%2FB%3D%20b%24%26%3A%3B%2C%40example.test"
 
