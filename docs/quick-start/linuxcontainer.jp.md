@@ -163,7 +163,7 @@ pvectl apply -f web-01.yaml      # unchanged
 既定の表はクラスタのリソース一覧を 1 回読むだけである。`-o wide`、`yaml`、`json` は、
 加えて各コンテナの config と、動いているコンテナのアドレスを
 `GET /nodes/{node}/lxc/{vmid}/interfaces`（エージェント不要）から並列に読む。
-wide の表には VM と同じ列が `MODEL` を除いて加わり（コンテナの NIC は常に veth）、
+wide の表には VM と同じ列が `MODEL` を除いて加わり（コンテナの NIC は常に veth。テンプレートに変換したコンテナは `TEMPLATE` 列が `true`）、
 yaml は同じ値を `status` の下に出す。apply は `status` を無視する
 （[README.jp.md](README.jp.md#get-が出力の形式ごとに読むもの) を参照）。
 

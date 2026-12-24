@@ -58,7 +58,7 @@ func TestWideColumnNames(t *testing.T) {
 	if got := strings.Join(def, " "); got != "NAME VMID NODE STATUS vCPUS MEMORY" {
 		t.Errorf("default columns = %s", got)
 	}
-	want := "NAME VMID NODE STATUS vCPUS MEMORY UPTIME CPU% MEM-USED DISK NETIN NETOUT HA LOCK POOL IP MAC BRIDGE VLAN FW TAGS"
+	want := "NAME VMID NODE STATUS vCPUS MEMORY UPTIME CPU% MEM-USED DISK NETIN NETOUT HA LOCK POOL TEMPLATE IP MAC BRIDGE VLAN FW TAGS"
 	if got := strings.Join(all, " "); got != want {
 		t.Errorf("wide columns =\n%s\nwant\n%s", got, want)
 	}
@@ -85,7 +85,7 @@ func TestWideCells(t *testing.T) {
 			"VLAN": "40,-", "FW": "on,off",
 		},
 		"ct-quiet": {"IP": "192.0.2.31*"},
-		"ct-off":   {"IP": "<stopped>", "CPU%": "-"},
+		"ct-off":   {"IP": "<stopped>", "CPU%": "-", "TEMPLATE": "-"},
 	}
 	for name, cells := range want {
 		for col, v := range cells {
@@ -144,5 +144,30 @@ func TestDescribeShowsNetworkDetail(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("describe missing %q:\n%s", want, out)
 		}
+	}
+}
+
+// A container template is marked in the wide table (#80).
+func TestWideTemplateColumn(t *testing.T) {
+	f := wideFake()
+	f.AddGuest(api.GuestSummary{
+		VMID: 133, Name: "ct-tpl", Node: "pve1", Type: "lxc", Status: "stopped", MaxCPU: 1, MaxMem: 256 << 20, Template: true,
+	}, map[string]any{"hostname": "ct-tpl", "cores": "1", "memory": "256", "template": "1",
+		"net0": "name=eth0,bridge=vmbr0,hwaddr=BC:24:11:00:01:05,ip=dhcp,type=veth"})
+	h := NewHandler()
+	objs, err := h.List(context.Background(), f, resource.ReadOptions{Detail: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, o := range objs {
+		for _, c := range h.Columns(true) {
+			if c.Name == "TEMPLATE" {
+				got[o.GetName()] = c.Extract(o)
+			}
+		}
+	}
+	if got["ct-tpl"] != "true" || got["ct-web"] != "-" {
+		t.Errorf("TEMPLATE cells = %v, want ct-tpl true and ct-web -", got)
 	}
 }

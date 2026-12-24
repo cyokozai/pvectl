@@ -69,7 +69,7 @@ func TestColumnNames(t *testing.T) {
 	if got := columnNames(cols, false); got != "NAME VMID NODE STATUS vCPUS MEMORY" {
 		t.Errorf("default columns = %s", got)
 	}
-	want := "NAME VMID NODE STATUS vCPUS MEMORY UPTIME CPU% MEM-USED DISK NETIN NETOUT HA LOCK POOL IP MODEL MAC BRIDGE VLAN FW TAGS"
+	want := "NAME VMID NODE STATUS vCPUS MEMORY UPTIME CPU% MEM-USED DISK NETIN NETOUT HA LOCK POOL TEMPLATE IP MODEL MAC BRIDGE VLAN FW TAGS"
 	if got := columnNames(cols, true); got != want {
 		t.Errorf("wide columns =\n%s\nwant\n%s", got, want)
 	}
@@ -105,7 +105,7 @@ func TestWideCells(t *testing.T) {
 			"BRIDGE": "vmbr0,vmbr1", "VLAN": "30,-", "FW": "on,off", "TAGS": "web",
 		},
 		"quiet": {"IP": "192.0.2.99*", "LOCK": "backup", "HA": "-", "POOL": "-", "VLAN": "-", "FW": "off"},
-		"off":   {"IP": "<stopped>", "CPU%": "-", "MEM-USED": "-", "NETIN": "-", "NETOUT": "-", "UPTIME": "-"},
+		"off":   {"TEMPLATE": "-", "IP": "<stopped>", "CPU%": "-", "MEM-USED": "-", "NETIN": "-", "NETOUT": "-", "UPTIME": "-"},
 	}
 	for name, cells := range want {
 		for col, v := range cells {
@@ -212,5 +212,32 @@ func TestDescribeShowsNetworkDetail(t *testing.T) {
 	}
 	if out := sb.String(); !strings.Contains(out, "qemu guest agent unavailable") || !strings.Contains(out, "192.0.2.99 (from the config") {
 		t.Errorf("describe of quiet lacks the reason or the fallback:\n%s", out)
+	}
+}
+
+// A template is a stopped VM that clone reads from; the wide table
+// marks it and status carries template: true (#80).
+func TestWideTemplateColumn(t *testing.T) {
+	f := wideFake()
+	f.AddGuest(api.GuestSummary{
+		VMID: 123, Name: "tpl", Node: "pve1", Status: "stopped", MaxCPU: 1, MaxMem: 512 << 20, Template: true,
+	}, map[string]any{"name": "tpl", "cores": "1", "memory": "512", "template": "1"})
+	rows := wideRows(t, f)
+	if got := rows["tpl"]["TEMPLATE"]; got != "true" {
+		t.Errorf("tpl TEMPLATE = %q, want true", got)
+	}
+	if got := rows["web"]["TEMPLATE"]; got != "-" {
+		t.Errorf("web TEMPLATE = %q, want -", got)
+	}
+	objs, err := NewHandler().List(context.Background(), f, resource.ReadOptions{Detail: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range objs {
+		out, _ := yaml.Marshal(o)
+		has := strings.Contains(string(out), "template: true")
+		if want := o.GetName() == "tpl"; has != want {
+			t.Errorf("%s: yaml has template: true = %v, want %v\n%s", o.GetName(), has, want, out)
+		}
 	}
 }

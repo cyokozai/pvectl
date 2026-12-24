@@ -218,6 +218,7 @@ for work the server rejected.
 `-f` is repeatable and accepts a file, a directory, or `-` for stdin:
 
 ```bash
+pvectl get                            # no type: lists the kinds and their short names, exit 1
 pvectl get vms -o wide
 pvectl get vm web-server -o yaml      # round-trips: applying this reports unchanged
 pvectl apply -f a.yaml -f b.yaml
@@ -251,10 +252,17 @@ NAME              VMID   NODE   STATUS    vCPUS   MEMORY
 web               120    pve1   running   4       2048Mi
 
 $ pvectl get vm -o wide
-NAME   VMID   NODE   STATUS    vCPUS   MEMORY   UPTIME   CPU%   MEM-USED   DISK     NETIN   NETOUT   HA        LOCK   POOL   IP                MODEL          MAC                                   BRIDGE        VLAN   FW       TAGS
-web    120    pve1   running   4       2048Mi   1h0m     12%    1.0Gi      32.0Gi   3.0Gi   512Mi    started   -      -      192.0.2.10 (+2)   virtio,e1000   BC:24:11:00:00:01,BC:24:11:00:00:02   vmbr0,vmbr1   30,-   on,off
-off    122    pve2   stopped   4       4096Mi   -        -      -          16.0Gi   -       -        -         -      lab    <stopped>         virtio         BC:24:11:00:00:04                     vmbr0         -      off
+NAME   VMID   NODE   STATUS    vCPUS   MEMORY   UPTIME   CPU%   MEM-USED   DISK     NETIN   NETOUT   HA        LOCK   POOL   TEMPLATE   IP                MODEL          MAC                                   BRIDGE        VLAN   FW       TAGS
+web    120    pve1   running   4       2048Mi   1h0m     12%    1.0Gi      32.0Gi   3.0Gi   512Mi    started   -      -      -          192.0.2.10 (+2)   virtio,e1000   BC:24:11:00:00:01,BC:24:11:00:00:02   vmbr0,vmbr1   30,-   on,off
+off    122    pve2   stopped   4       4096Mi   -        -      -          16.0Gi   -       -        -         -      lab    -          <stopped>         virtio         BC:24:11:00:00:04                     vmbr0         -      off
+base   100    pve1   stopped   1       512Mi    -        -      -          8.0Gi    -       -        -         -      -      true       <stopped>         virtio         BC:24:11:00:00:09                     vmbr0         -      off
 ```
+
+- `TEMPLATE` is `true` for a VM (or container) that was converted to a
+  template, and `-` otherwise. A template is a stopped guest that `clone`
+  reads from, so without the column it looks like any stopped one. `-o yaml`
+  and `-o json` carry the same fact as `status.template: true`; `describe`
+  prints `Template: true`. It is read-only: `apply` ignores `status`.
 
 - `vCPUS` is the number of virtual CPUs the cluster counts: sockets × cores,
   or `vcpus` when it is set.
