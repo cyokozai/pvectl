@@ -32,7 +32,7 @@
 ローカルを汚さない。ビルド・テスト・lint はすべて dev コンテナ内で実行する。
 
 ```bash
-make dev-up      # golang:1.27.1-alpine + golangci-lint v2.13.2 のコンテナを起動
+make dev-up      # golang:1.27.5-alpine + golangci-lint v2.16.0 のコンテナを起動
 make check       # vet + lint + race テスト（コンテナ内）
 make build       # ldflags 付きビルド
 ```
@@ -40,7 +40,7 @@ make build       # ldflags 付きビルド
 - ソースはバインドマウント（ホストのエディタで編集 → 即反映）、go mod/build キャッシュは名前付きボリューム
 - VS Code 利用時は `.devcontainer/devcontainer.json` で同じコンテナにアタッチ可能
 - **Go は `go.mod` の `go` ディレクティブが最小要求バージョン、Dockerfile がビルドに使う
-  固定イメージ（`golang:1.27.1-alpine`）という役割分担である。** 現在はどちらも 1.27 系の最新
+  固定イメージ（`golang:1.27.5-alpine`）という役割分担である。** 現在はどちらも 1.27 系の最新
 - シークレット（`.env` 等）はコンテナにマウントしない・読まない
 
 ## 3. ブランチ / コミット

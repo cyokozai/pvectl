@@ -121,6 +121,10 @@ type Server struct {
 
 	taskSeq     int
 	taskResults map[string]string // upid -> exitstatus
+	// dropTaskStatus and refuseTaskStatus script failures of the task
+	// status read (#136).
+	dropTaskStatus   int
+	refuseTaskStatus int
 
 	exec         ExecScript
 	execRuns     map[int]int // pid -> remaining "still running" reads
@@ -856,9 +860,43 @@ func writeAPIErrorStatus(w http.ResponseWriter, status int, message string) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"data": nil, "message": message})
 }
 
+// DropTaskStatus makes the next n task status reads lose their
+// connection without an answer, as a network blip would. While drops are
+// pending, a response that hands out a task also closes its connection:
+// net/http silently repeats a GET that fails on a reused one, and the
+// drop has to reach the caller.
+func (s *Server) DropTaskStatus(n int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.dropTaskStatus = n
+}
+
+// RefuseTaskStatus answers every task status read with status and a
+// plain-text body, the way Proxmox VE refuses a request.
+func (s *Server) RefuseTaskStatus(status int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.refuseTaskStatus = status
+}
+
 func (s *Server) handleTaskStatus(w http.ResponseWriter, r *http.Request) {
 	m := rxTask.FindStringSubmatch(r.URL.Path)
 	upid := m[2]
+
+	s.mu.Lock()
+	drop, refuse := s.dropTaskStatus > 0, s.refuseTaskStatus
+	if drop {
+		s.dropTaskStatus--
+	}
+	s.mu.Unlock()
+	if drop {
+		// ErrAbortHandler closes the connection without a response.
+		panic(http.ErrAbortHandler)
+	}
+	if refuse != 0 {
+		http.Error(w, http.StatusText(refuse), refuse)
+		return
+	}
 
 	s.mu.Lock()
 	exit, ok := s.taskResults[upid]
@@ -882,6 +920,9 @@ func (s *Server) finishTask(w http.ResponseWriter, node, op string) {
 		delete(s.failNext, op)
 	}
 	s.taskResults[upid] = exit
+	if s.dropTaskStatus > 0 {
+		w.Header().Set("Connection", "close")
+	}
 	s.mu.Unlock()
 	writeData(w, upid)
 }
