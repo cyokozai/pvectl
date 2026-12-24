@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"fmt"
 	"net/url"
 	"regexp"
 	"sort"
@@ -32,6 +33,11 @@ func NormalizeRules(desired map[string]any) diff.Rules {
 		},
 		"cpu": func(cur, des string) (string, string, bool) {
 			return normalizeCPUType(cur), normalizeCPUType(des), false
+		},
+		// Live omits onboot when it was never set, which means 0.
+		"onboot": normalizeOnbootRule,
+		"description": func(cur, des string) (string, string, bool) {
+			return trimDescription(cur), trimDescription(des), false
 		},
 	}
 	for key := range desired {
@@ -182,11 +188,20 @@ func canonicalNet(n netValue, managedOpts []string, includeMAC bool) string {
 	}
 	sort.Strings(keys)
 	for _, k := range keys {
-		if v, ok := n.Opts[k]; ok {
+		// An empty value is a managed key declared absent (`tag: 0`),
+		// so it renders the same as a live value without the key.
+		if v, ok := n.Opts[k]; ok && v != "" {
 			parts = append(parts, k+"="+v)
 		}
 	}
 	return strings.Join(parts, ",")
+}
+
+// trimDescription drops trailing whitespace the way qemu-server does
+// when it writes the config (s/\s+$// on the description), so a
+// manifest written with YAML "|" matches what Proxmox VE stores.
+func trimDescription(s string) string {
+	return strings.TrimRight(s, " \t\n\r\f\v")
 }
 
 func normalizeTags(s string) string {
@@ -198,10 +213,27 @@ func normalizeTags(s string) string {
 	return strings.Join(tags, ";")
 }
 
-// decodeSSHKeys unescapes both %XX and + encodings so equivalent
-// encodings compare equal.
+// encodeSSHKeys renders keys in the "urlencoded" format of qemu-server's
+// sshkeys: every byte but letters, digits and -_.!~*'() becomes %XX.
+// url.PathEscape is not enough, it leaves "+" and others that the API
+// rejects.
+func encodeSSHKeys(s string) string {
+	const unreserved = "-_.!~*'()"
+	var b strings.Builder
+	for _, c := range []byte(s) {
+		if 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.IndexByte(unreserved, c) >= 0 {
+			b.WriteByte(c)
+			continue
+		}
+		fmt.Fprintf(&b, "%%%02X", c)
+	}
+	return b.String()
+}
+
+// decodeSSHKeys unescapes %XX so equivalent encodings compare equal.
+// "+" is a literal: it is part of a key's base64, not an encoded space.
 func decodeSSHKeys(s string) string {
-	if decoded, err := url.QueryUnescape(strings.ReplaceAll(s, "+", "%20")); err == nil {
+	if decoded, err := url.PathUnescape(s); err == nil {
 		return decoded
 	}
 	return s
@@ -248,4 +280,15 @@ func allocationSizeBytes(s string) int64 {
 		return 0
 	}
 	return parseSizeBytes(s)
+}
+
+// normalizeOnbootRule treats a missing live onboot as 0, so a declared
+// startOnBoot: false matches a guest that never had the key set.
+//
+//nolint:unparam // the bool is fixed by the diff.Rules signature
+func normalizeOnbootRule(cur, des string) (string, string, bool) {
+	if cur == "" {
+		cur = "0"
+	}
+	return cur, des, false
 }

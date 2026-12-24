@@ -78,7 +78,7 @@ func newDeleteCmd(f *cliopt.Factory, reg *resource.Registry) *cobra.Command {
 func asDeleter(h resource.Handler) (resource.Deleter, error) {
 	deleter, ok := h.(resource.Deleter)
 	if !ok {
-		return nil, fmt.Errorf("resource type %s does not support delete", h.GVK().Kind)
+		return nil, unsupported(h, "delete")
 	}
 	return deleter, nil
 }

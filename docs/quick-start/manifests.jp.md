@@ -4,7 +4,8 @@
 
 `VirtualMachine` のマニフェストと、`apply` がそれに対して実際に行うことの参照
 資料。まだ VM を作ったことがない場合は
-[クイックスタート](README.jp.md) から読むこと。
+[クイックスタート](README.jp.md) から読むこと。LXC コンテナ（`LinuxContainer`）も
+同じ規則に従い、違う点は [linuxcontainer.jp.md](linuxcontainer.jp.md) にある。
 
 ## 形
 
@@ -51,6 +52,27 @@ state ファイルが要らないのも、クローン由来のマニフェス�
 消すのではなく望む値に書き換えること。あるいは Web UI や `qm` で、pvectl の外から
 変更すること。
 
+### NIC の VLAN タグを外す
+
+`spec.networks[].tag` も同じ規則に従うので、「タグなし」を表す値を明示的に持つ。
+
+| `tag` | 意味 |
+|---|---|
+| 未記入 | 管理外 — 比較せず、更新時もライブの tag（あれば）をそのまま残す |
+| `0` | タグなしを宣言する — ライブに tag があれば `diff` に出て、apply が取り除く |
+| `1`〜`4094` | VLAN タグ |
+
+```yaml
+spec:
+  networks:
+    - name: net0
+      bridge: vmbr0
+      tag: 0          # タグを外す。行を消すだけではライブの tag が残る
+```
+
+どちらの場合も NIC の MAC と、マニフェストに書いていないサブキーは保たれる。
+`get -o yaml` は、ライブの NIC に tag があるときだけ `tag` を出力する。
+
 ## apply の動き
 
 `apply` は `spec.vmid`（ピンされている場合）または `metadata.name` で VM を解決し、
@@ -58,38 +80,69 @@ state ファイルが要らないのも、クローン由来のマニフェス�
 
 - **見つからない** → 作成する。直接作成するか、`spec.clone` の後にクローン後の
   設定パスを走らせて、宣言した resources・networks・cloud-init・tags が
-  テンプレートの値に優先するようにする
+  テンプレートの値に優先するようにする。直接作成には `spec.resources.cpu.cores` と
+  `spec.resources.memory` が要る。クローンはクローン元から受け継ぐ
 - **見つかった** → マニフェストが宣言したフィールドだけをライブ設定と比較し、
   サーバー由来のノイズ（ディスクのボリューム名、生成された MAC、tag の順序、
   ssh 鍵のエンコード、`cputype` の flags）を正規化して、変わったキーだけを `PUT`
-  する。ディスクの拡大は resize 呼び出しになる
+  する。ディスクの拡大は resize 呼び出しになる。既存の VM 向けのマニフェストは、
+  管理したいもの（たとえば `targetNode` と `disks`）だけを書けばよく、`cores` や
+  `memory` は要らない
 - **変化なし** → `unchanged`、書き込みゼロ
 
 dry run は手前で止まる。`--dry-run=client` は API に触らずにデコードと
 バリデーションだけを行い `validated` を報告する。`--dry-run=server` はライブ状態を
 読み、書き込まずに `created` / `configured` / `unchanged` のいずれになるかを報告
-する。`pvectl diff -f` は変わることになる宣言キーを表示し、0（差分なし）・
+する。サーバーに問い合わせないと作成か更新かが分からないので、クライアント dry-run は
+`spec.clone` が無ければ引き続き `cores` と `memory` を求める。作成になる場合の
+サーバー dry-run は、`spec.targetNode` がクラスタのノードにあるか、`spec.clone` が
+VM として見つかるかを確かめ、無ければ通常の apply と同じく失敗する。API から
+答えが得られなかった確認（ノード一覧が読めない、など）は警告に出し、確かめた
+項目は `-v=3` に出す。`pvectl diff -f` は変わることになる宣言キーを表示し、0（差分なし）・
 1（差分あり）・>1（エラー）で終了する。
 
 ### 電源状態
 
-設定のパスの後、apply は電源状態を `spec.runStrategy` へ収束させる。
+VM の電源にかかわることは、独立した 2 つのフィールドで書く。
+`spec.startOnBoot` は設定の一部で、Proxmox の `onboot` フラグを決める。
 
-| `runStrategy` | `onboot` | apply |
-|---|---|---|
-| `Manual`（既定） | 非管理 — キーを生成しない | 電源状態に一切触らない |
-| `Always` | `1` | 停止していれば VM を起動する |
-| `Halted` | `0` | 起動していれば VM を停止する |
+| `startOnBoot` | `onboot` |
+|---|---|
+| 省略（既定） | 非管理 — キーを生成せず、比較もしない |
+| `true` | `1` |
+| `false` | `0`（ライブの設定にキーが無いときも `0` として扱う） |
+
+設定のパスの後、apply は電源状態を `spec.runStrategy` へ収束させる。
+`runStrategy` は `onboot` に触らない。
+
+| `runStrategy` | apply |
+|---|---|
+| `Manual`（既定） | 電源状態に一切触らない |
+| `Always` | 停止していれば VM を起動する |
+| `Halted` | 起動していれば VM を停止する |
+
+2 つは自由に組み合わせられる。`runStrategy: Always` と `startOnBoot: false` を
+書けば、VM をいま動かしたまま、ノードの起動時には起動させない。
 
 電源の遷移も変化として数えるので、ほかが同一のマニフェストでも VM を動かすときは
 `configured` を報告する。`unchanged` は設定 *と* 電源状態の両方が既に一致している
 ことを意味する。`--dry-run=server` は遷移を実行せずに報告する。
 
-`get -o yaml` はライブの `onboot=1` を `Always` に、それ以外を `Manual` に写す —
-決して `Halted` には写さない。出力を再生した apply が、停止を宣言していない所有者の
-VM を停止させないためである。命令的な
+`Always` と `Halted` のとき、apply は電源状態を `/cluster/resources` ではなく
+ゲストの `status/current` から読む。一覧のほうは起動・停止から数秒遅れて更新されるため、
+`pvectl stop` の直後の apply が古い状態を見てしまうのを避ける。`Manual` では追加の読み取りをしない。
+
+`get -o yaml` はライブの `onboot` を明示の `startOnBoot` として書き出し
+（`onboot=1` なら `true`、それ以外は `false`）、`runStrategy` は書き出さない。
+そのため書き出しを再生した apply は何も起動せず、何も停止しない。`onboot=1` のまま
+保守のために止めている VM は、止まったままである。命令的な
 [`start` / `stop`](README.jp.md#5-命令的動詞) 動詞は従来どおり使えて、`spec` に
 痕跡を残さない。
+
+> **v1alpha1 での変更:** 以前の `runStrategy` は `onboot` も決めていた
+> （`Always` → `onboot=1`、`Halted` → `onboot=0`）。いまは電源状態だけを動かす。
+> `runStrategy: Always` だけを書いたマニフェストは、以後 `onboot` を管理しない。
+> 以前と同じ動きにするには `startOnBoot: true` を書き足す。
 
 ### ガードレール
 
@@ -125,6 +178,31 @@ spec:
 `cipassword` に専用の diff 規則が要らない理由である。長命な認証情報を持つのは
 pvectl の設定ファイルだけであり、モード 0600 で保存され、`config view` が伏せる。
 
+### SSH 公開鍵をファイルから読む
+
+`cloudInit.sshKeys` には鍵の文字列を書く。git に置くマニフェストに鍵を貼りたくないときは、
+ファイルから読ませる。
+
+```yaml
+spec:
+  cloudInit:
+    sshKeysFrom:
+      file: id_ed25519.pub        # または ~/.ssh/id_ed25519.pub
+```
+
+- 相対パスの基準は**マニフェストのあるディレクトリ**で、pvectl を実行した場所には依らない。
+  標準入力から読んだマニフェスト（`-f -`）にはディレクトリが無いので、
+  その相対パスは作業ディレクトリが基準になる。`~` はホームディレクトリ
+- ファイルは 1 行に 1 鍵。空行と `#` で始まる行は読み飛ばすので、`authorized_keys` 形式のファイルも使える。
+  鍵が 1 つも無いファイルと、秘密鍵が入ったファイルはエラー
+- `sshKeys` と `sshKeysFrom` を両方書くとエラー
+- 公開鍵は秘密ではないので、`passwordFrom` とは違い `sshKeys` と同じように管理する。
+  `diff` と `apply` はファイルを読んでライブの鍵と比べ、ファイルが変われば更新になる。
+  ファイルを読めないときはどちらも失敗する。`--dry-run=client` は警告にとどめる
+- `get -o yaml` はライブの鍵を `sshKeys` として出し、`sshKeysFrom` は出さない。
+  書き出したものはそのまま差分なしで apply でき、同じ鍵をファイルから読むマニフェストも
+  それとの差分は出ない
+
 ## モデル化されていない API フィールド
 
 `spec.raw` は、pvectl にまだ型付きフィールドが無い Proxmox API の設定キーを、
@@ -150,3 +228,4 @@ spec:
 - [ADR-003](../adr/ADR-003-apply-strategy.md) — 宣言キーの diff、正規化規則、immutable 方針
 - [ADR-005](../adr/ADR-005-purpose-and-non-goals.md) — 宣言キーのみの原理、2-way merge のトレードオフ、非目標
 - [ADR-006](../adr/ADR-006-api-groups-and-schema.md) — API グループ、スキーマ、`raw` エスケープハッチ
+- [ADR-010](../adr/ADR-010-linux-container.md) — `LinuxContainer`: `unprivileged` 必須、内容ハッシュによる OS テンプレート

@@ -48,8 +48,11 @@ func TestValidateCloneExclusivity(t *testing.T) {
 			TargetNode: "pve1",
 			Disks:      []Disk{{Name: "scsi0", Size: "64G", Storage: "local-lvm"}},
 		}
-		if msg := validateErr(t, spec); !strings.Contains(msg, "cores") {
-			t.Errorf("validateSpec() = %v, want the direct-create sizing rules", msg)
+		if msg := validateErr(t, spec); msg != "" {
+			t.Errorf("validateSpec() = %v, want nil: sizing is checked only once the VM is known to be created", msg)
+		}
+		if err := validateForCreate("x", spec); err == nil || !strings.Contains(err.Error(), "cores") {
+			t.Errorf("validateForCreate() = %v, want the direct-create sizing rules", err)
 		}
 	})
 }

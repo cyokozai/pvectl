@@ -84,7 +84,20 @@ func (t *loggingTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 		}
 		reqBody = body
 		req = req.Clone(req.Context())
-		req.Body = io.NopCloser(bytes.NewReader(reqBody))
+		if len(reqBody) == 0 {
+			// A non-nil Body with ContentLength 0 means "length unknown"
+			// to net/http, which sends a POST chunked; pveproxy answers
+			// that with 501 (#118). NoBody keeps it a body-less request.
+			req.Body = http.NoBody
+		} else {
+			req.Body = io.NopCloser(bytes.NewReader(reqBody))
+		}
+		req.GetBody = func() (io.ReadCloser, error) {
+			if len(reqBody) == 0 {
+				return http.NoBody, nil
+			}
+			return io.NopCloser(bytes.NewReader(reqBody)), nil
+		}
 	}
 
 	start := time.Now()

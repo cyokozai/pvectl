@@ -3,6 +3,8 @@ package api
 import (
 	"bytes"
 	"context"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -241,3 +243,89 @@ func TestLogTask(t *testing.T) {
 		logTask(nil, "POST /nodes/pve1/qemu", map[string]any{"cores": 2})(nil)
 	})
 }
+
+// TestTransportKeepsBodyFraming guards #118: reading the request body
+// to log it must not change how it is sent. A POST without a body went
+// out chunked at -v=8, which pveproxy answers with 501.
+func TestTransportKeepsBodyFraming(t *testing.T) {
+	type seen struct {
+		contentLength int64
+		chunked       bool
+		body          string
+	}
+	cases := []struct {
+		name   string
+		method string
+		body   string
+	}{
+		{"POST without body", http.MethodPost, ""},
+		{"POST with body", http.MethodPost, "a=1&b=2"},
+		{"PUT with body", http.MethodPut, "memory=768"},
+	}
+	for _, level := range []int{verbose.LevelRequest, verbose.LevelBody} {
+		for _, tc := range cases {
+			t.Run(fmt.Sprintf("v%d/%s", level, tc.name), func(t *testing.T) {
+				var got seen
+				roundTrip(t, level, func(w http.ResponseWriter, r *http.Request) {
+					b, _ := io.ReadAll(r.Body)
+					got = seen{r.ContentLength, len(r.TransferEncoding) > 0, string(b)}
+					okJSON(w, r)
+				}, func(url string) *http.Request {
+					// An empty body arrives as http.NoBody (what the SDK's
+					// bytes/strings readers produce), not as a nil Body.
+					var rd io.Reader = http.NoBody
+					if tc.body != "" {
+						rd = strings.NewReader(tc.body)
+					}
+					req, err := http.NewRequestWithContext(context.Background(), tc.method, url, rd)
+					if err != nil {
+						t.Fatal(err)
+					}
+					return req
+				})
+				if got.chunked {
+					t.Errorf("sent chunked (ContentLength=%d)", got.contentLength)
+				}
+				if got.contentLength != int64(len(tc.body)) {
+					t.Errorf("ContentLength = %d, want %d", got.contentLength, len(tc.body))
+				}
+				if got.body != tc.body {
+					t.Errorf("body = %q, want %q", got.body, tc.body)
+				}
+			})
+		}
+	}
+}
+
+// TestTransportKeepsGetBody: the clone handed to the base transport
+// must still be replayable (redirects, HTTP/2 retries).
+func TestTransportKeepsGetBody(t *testing.T) {
+	var buf bytes.Buffer
+	var seenReq *http.Request
+	lt := &loggingTransport{
+		base: roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+			seenReq = r
+			return &http.Response{StatusCode: 200, Status: "200 OK", Header: http.Header{}, Body: http.NoBody}, nil
+		}),
+		log: verbose.New(verbose.LevelBody, &buf),
+	}
+	req, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, "http://x/", strings.NewReader("a=1"))
+	if _, err := lt.RoundTrip(req); err != nil {
+		t.Fatal(err)
+	}
+	if seenReq.GetBody == nil {
+		t.Fatal("GetBody lost")
+	}
+	rc, err := seenReq.GetBody()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(rc)
+	if string(b) != "a=1" {
+		t.Errorf("GetBody = %q", b)
+	}
+}
+
+type roundTripperFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripperFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

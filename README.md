@@ -35,6 +35,26 @@ go install github.com/cyokozai/pvectl/cmd/pvectl@latest
 
 Neither? Cross-build or run it in a container — see [quick-start](docs/quick-start/README.md).
 
+From a clone, `make install` builds for your OS/arch (in the dev container,
+`make dev-up` first; or `HOST=1` for a host Go toolchain) and installs to
+`~/.local/bin` (change with `PREFIX=`):
+
+```bash
+make install     # build for this host and install to $PREFIX/bin
+git pull && make update   # reinstall from current source; keeps pvectl.bak
+make uninstall   # remove pvectl and pvectl.bak; ~/.pvectl is kept
+```
+
+Then create a context interactively; it checks the API token against the
+server before saving `~/.pvectl/config` (mode 0600):
+
+```bash
+pvectl config init      # asks; the token is not echoed
+# in a script, keep the token out of argv and shell history:
+PVECTL_TOKEN="$(cat ~/pve-token)" pvectl config init --server https://pve.example.com:8006
+pass show pve/token | pvectl config init --server https://pve.example.com:8006 --token-stdin
+```
+
 ## Example
 
 ```yaml
@@ -63,8 +83,9 @@ pvectl get vm web-server -o yaml   # round-trips back into apply
 |---|---|
 | [quick-start](docs/quick-start/README.md) | install, configure a context, apply your first VM, every verb and flag |
 | [quick-start/manifests](docs/quick-start/manifests.md) | `spec` reference, what `apply` does, power state, secrets, escape hatch |
+| [quick-start/linuxcontainer](docs/quick-start/linuxcontainer.md) | LXC containers: `unprivileged`, OS templates, root credentials |
 | [quick-start/development](docs/quick-start/development.md) | 開発・テスト・インストール（コンテナ完結） |
-| [examples/](examples/) | annotated manifests: direct create, clone, multi-document |
+| [examples/](examples/) | annotated manifests: direct create, clone, multi-document, LXC container |
 | [docs/adr/](docs/adr/) | architecture decisions |
 | [docs/prd.md](docs/prd.md) | product requirements and milestones |
 
@@ -72,8 +93,8 @@ pvectl get vm web-server -o yaml   # round-trips back into apply
 
 | Version | Milestone | Scope |
 |---|---|---|
-| `v0.1.0` (next) | M1 + M1.5 | `VirtualMachine`: idempotent apply, diff, dry-run, clone, cloud-init, lifecycle, `exec` / `migrate`, `spec.raw`, `spec.runStrategy`, `cloudInit.passwordFrom` |
-| `v0.2.0` | M2 | LXC containers (`kind: Container`) |
+| `v0.1.0` (next) | M1 + M1.5 | `VirtualMachine`: idempotent apply, diff, dry-run, clone, cloud-init, lifecycle, `exec` / `migrate`, `spec.raw`, `spec.runStrategy`, `spec.startOnBoot`, `cloudInit.passwordFrom` |
+| `v0.2.0` | M2 | LXC containers (`kind: LinuxContainer`) |
 | `v0.3.0` | M3 | Storage, network, snapshots |
 | `v0.4.*` | M4 | Pools, users, ACL, HA |
 | **`v1.0.0`** | — | M4 complete, tested, feedback addressed — the manifest schema stabilizes and leaves `v1alpha1` |

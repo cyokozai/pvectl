@@ -44,6 +44,64 @@ type GuestSummary struct {
 	Mem    uint64
 	MaxMem uint64
 	Uptime int64
+
+	// Observed by the node, carried by the same list (#97). Byte
+	// counters, the I/O ones since the guest started.
+	Disk      uint64
+	MaxDisk   uint64
+	NetIn     uint64
+	NetOut    uint64
+	DiskRead  uint64
+	DiskWrite uint64
+	// HAState is the HA manager's state ("" when not HA-managed).
+	HAState string
+	// Lock is the guest's config lock (backup, migrate, ...), if any.
+	Lock     string
+	Template bool
+}
+
+// StorageVolume is one row of /nodes/{node}/storage/{storage}/content.
+type StorageVolume struct {
+	VolID   string
+	Content string
+	Format  string
+	Size    uint64
+}
+
+// StorageSummary is one row of /nodes/{node}/storage: a storage as
+// that node sees it. The sizes are reported for an active storage only.
+type StorageSummary struct {
+	Name    string
+	Type    string // dir | lvmthin | zfspool | nfs | cephfs ...
+	Content string // comma list as Proxmox VE writes it: iso,vztmpl,...
+	Active  bool
+	Enabled bool
+	Shared  bool
+	Used    uint64
+	Total   uint64
+	Avail   uint64
+}
+
+// NodeSummary is one row of /nodes. The load fields are reported for
+// an online node only; an offline one leaves them zero.
+type NodeSummary struct {
+	Name   string
+	Status string  // online | offline | unknown
+	CPU    float64 // current usage fraction
+	MaxCPU int
+	Mem    uint64
+	MaxMem uint64
+	Uptime int64
+}
+
+// NodeInterface is one row of /nodes/{node}/network: an interface as
+// the node's network config describes it.
+type NodeInterface struct {
+	Name   string
+	Type   string // bridge | OVSBridge | eth | bond | vlan ...
+	CIDR   string
+	CIDR6  string
+	Active bool
 }
 
 // GuestRef identifies a guest precisely enough to build API paths.
@@ -97,12 +155,43 @@ type Client interface {
 	// (newid, name, target, full, pool, description) and waits.
 	CloneQemu(ctx context.Context, src *GuestRef, params map[string]any) error
 
+	// LxcConfig returns the raw current config of an lxc container.
+	// (GET /nodes/{node}/lxc/{vmid}/config)
+	LxcConfig(ctx context.Context, ref *GuestRef) (map[string]any, error)
+	// CreateLxc creates a container from flat Proxmox params and waits
+	// for the task. vmid is sent as part of the params.
+	// (POST /nodes/{node}/lxc)
+	CreateLxc(ctx context.Context, node string, vmid int, params map[string]any) error
+	// UpdateLxcConfig PUTs the given keys to the container config and
+	// waits if a task is returned; Proxmox usually answers null here.
+	// (PUT /nodes/{node}/lxc/{vmid}/config)
+	UpdateLxcConfig(ctx context.Context, ref *GuestRef, params map[string]any) error
+
+	// ListStorage returns the storages a node sees. A refused read
+	// matches ErrForbidden. (GET /nodes/{node}/storage)
+	ListStorage(ctx context.Context, node string) ([]StorageSummary, error)
+	// StorageContent lists volumes on a storage, filtered by content type
+	// ("vztmpl" etc., "" for all). A refused read matches ErrForbidden.
+	// (GET /nodes/{node}/storage/{storage}/content?content=...)
+	StorageContent(ctx context.Context, node, storage, content string) ([]StorageVolume, error)
+	// DownloadURL asks the node to download a file into the storage and
+	// waits for the task. params take the raw endpoint keys: content,
+	// filename, url, checksum, checksum-algorithm.
+	// (POST /nodes/{node}/storage/{storage}/download-url)
+	DownloadURL(ctx context.Context, node, storage string, params map[string]any) error
+
 	// DeleteGuest removes a guest and waits for the task.
 	DeleteGuest(ctx context.Context, ref *GuestRef) error
 	// StartGuest starts a guest and waits for the task.
 	StartGuest(ctx context.Context, ref *GuestRef) error
 	// StopGuest force-stops a guest and waits for the task.
 	StopGuest(ctx context.Context, ref *GuestRef) error
+	// GuestStatus returns a guest's power state ("running", "stopped")
+	// as the node sees it now. (GET /nodes/{node}/{qemu|lxc}/{vmid}/status/current)
+	// ListGuests carries a status too, but /cluster/resources is
+	// refreshed by pvestatd only every few seconds, so right after a
+	// start or stop it still reports the old state (#109).
+	GuestStatus(ctx context.Context, ref *GuestRef) (string, error)
 
 	// MigrateGuest moves a guest to the target node and waits for the
 	// task. online selects live migration for a running guest.
@@ -115,6 +204,30 @@ type Client interface {
 	GuestExec(ctx context.Context, ref *GuestRef, command []string) (int, error)
 	// GuestExecStatus samples a command previously started by GuestExec.
 	GuestExecStatus(ctx context.Context, ref *GuestRef, pid int) (*ExecStatus, error)
+
+	// GuestInterfaces returns the guest's network interfaces as seen
+	// from inside: through the QEMU guest agent for a VM
+	// (GET /nodes/{node}/qemu/{vmid}/agent/network-get-interfaces), or
+	// GET /nodes/{node}/lxc/{vmid}/interfaces for a container. One
+	// attempt, bounded by Options.AgentTimeout. Failures match
+	// ErrGuestNotRunning, ErrGuestAgentNotConfigured,
+	// ErrGuestAgentUnavailable, ErrForbidden or
+	// context.DeadlineExceeded with errors.Is.
+	GuestInterfaces(ctx context.Context, ref *GuestRef) ([]GuestInterface, error)
+
+	// ListNodes returns the cluster's nodes. (GET /nodes)
+	ListNodes(ctx context.Context) ([]NodeSummary, error)
+	// NodeGuests returns the guests of one type ("qemu" or "lxc") as
+	// the node lists them itself. Unlike ListGuests it does not wait for
+	// pvestatd, so a guest created a moment ago is already there, named
+	// (#119). Only VMID, Name, Node, Type and Status are filled. A
+	// refused read matches ErrForbidden.
+	// (GET /nodes/{node}/qemu, GET /nodes/{node}/lxc)
+	NodeGuests(ctx context.Context, node, guestType string) ([]GuestSummary, error)
+	// NodeNetwork returns a node's interfaces of one type, e.g.
+	// "any_bridge" ("" for all). A refused read matches ErrForbidden.
+	// (GET /nodes/{node}/network?type=...)
+	NodeNetwork(ctx context.Context, node, ifaceType string) ([]NodeInterface, error)
 
 	// NextID asks the cluster for the next free vmid.
 	NextID(ctx context.Context) (int, error)
@@ -137,6 +250,9 @@ type Options struct {
 	// TaskTimeout bounds how long mutating calls wait for task
 	// completion. Zero means 5 minutes.
 	TaskTimeout time.Duration
+	// AgentTimeout bounds one GuestInterfaces call. Zero means
+	// DefaultAgentTimeout.
+	AgentTimeout time.Duration
 	// Logger receives the -v debug output. Nil (the -v=0 case) makes
 	// every log call a no-op and leaves the HTTP stack untouched.
 	Logger *verbose.Logger

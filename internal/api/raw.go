@@ -13,8 +13,9 @@ import (
 // endpoints the typed Client interface does not model yet. Mutations
 // still wait for task completion — there is no fire-and-forget path.
 type rawClient struct {
-	c   *proxmox.Client
-	log *verbose.Logger
+	c      *proxmox.Client
+	log    *verbose.Logger
+	guests *guestCache
 }
 
 // Get reads a path, letting the SDK retry a transient failure a few
@@ -86,7 +87,7 @@ func withinCtx[T any](ctx context.Context, call func() (T, error)) (T, error) {
 }
 
 func (r rawClient) PostTask(ctx context.Context, path string, params map[string]any) error {
-	done := logTask(r.log, "POST "+path, params)
+	done := r.guests.dropAfter(logTask(r.log, "POST "+path, params))
 	_, err := r.c.PostWithTask(ctx, params, path)
 	done(err)
 	if err != nil {
@@ -96,7 +97,7 @@ func (r rawClient) PostTask(ctx context.Context, path string, params map[string]
 }
 
 func (r rawClient) PutTask(ctx context.Context, path string, params map[string]any) error {
-	done := logTask(r.log, "PUT "+path, params)
+	done := r.guests.dropAfter(logTask(r.log, "PUT "+path, params))
 	_, err := r.c.PutWithTask(ctx, params, path)
 	done(err)
 	if err != nil {
@@ -106,7 +107,7 @@ func (r rawClient) PutTask(ctx context.Context, path string, params map[string]a
 }
 
 func (r rawClient) DeleteTask(ctx context.Context, path string) error {
-	done := logTask(r.log, "DELETE "+path, nil)
+	done := r.guests.dropAfter(logTask(r.log, "DELETE "+path, nil))
 	_, err := r.c.DeleteWithTask(ctx, path)
 	done(err)
 	if err != nil {

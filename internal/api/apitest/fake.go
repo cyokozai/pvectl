@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"strconv"
+	"sync"
 
 	"github.com/cyokozai/pvectl/internal/api"
 )
@@ -89,8 +90,55 @@ type Fake struct {
 	Migrations []MigrateCall
 	Execs      []ExecCall
 
+	// Unlisted holds guests a node already lists but /cluster/resources
+	// does not yet: the first seconds after a create (#119). Move a
+	// guest here with Unlist. NodeGuests reports GuestList and Unlisted
+	// together; NodeGuestsErr is the failure it reports instead, per
+	// node, and NodeGuestReads records every call.
+	Unlisted       []api.GuestSummary
+	NodeGuestsErr  map[string]error
+	NodeGuestReads []NodeGuestRead
+
+	// Nodes is what ListNodes reports. Nil is a cluster with no nodes,
+	// so a test that reaches ListNodes has to seed it.
+	Nodes []api.NodeSummary
+	// NodeNetworks is what NodeNetwork reports per node, and
+	// NodeNetworkErr the failure it reports instead.
+	NodeNetworks   map[string][]api.NodeInterface
+	NodeNetworkErr map[string]error
+	// Storages is what ListStorage reports per node, and StorageErr the
+	// failure it reports instead. ContentErr is what StorageContent
+	// reports instead of Volumes, per "node/storage".
+	Storages   map[string][]api.StorageSummary
+	StorageErr map[string]error
+	ContentErr map[string]error
+
+	// LXC and storage (M2). Volumes holds storage content per
+	// "node/storage"; seed it with AddVolume.
+	LxcCreates []LxcCreateCall
+	LxcUpdates []LxcUpdateCall
+	Downloads  []DownloadCall
+	Volumes    map[string][]api.StorageVolume
+
+	// LiveStatus is what GuestStatus (status/current) reports per vmid,
+	// overriding the GuestList row. Setting it apart from the row models
+	// the cluster list lagging behind a start or stop (pvestatd).
+	// StatusReads records every GuestStatus call.
+	LiveStatus  map[int]string
+	StatusReads []api.GuestRef
+
+	// Interfaces is what GuestInterfaces reports per vmid, and
+	// InterfacesErr the failure it reports instead.
+	Interfaces    map[int][]api.GuestInterface
+	InterfacesErr map[int]error
+
 	nextPID   int
 	execPolls map[int]int
+
+	// mu guards interfaceCalls: GuestInterfaces is called from several
+	// goroutines at once.
+	mu             sync.Mutex
+	interfaceCalls []int
 }
 
 var _ api.Client = (*Fake)(nil)
@@ -243,6 +291,13 @@ func (f *Fake) DeleteGuest(ctx context.Context, ref *api.GuestRef) error {
 		}
 	}
 	f.GuestList = kept
+	unlisted := f.Unlisted[:0]
+	for _, g := range f.Unlisted {
+		if g.VMID != ref.VMID {
+			unlisted = append(unlisted, g)
+		}
+	}
+	f.Unlisted = unlisted
 	delete(f.Configs, ref.VMID)
 	return nil
 }
@@ -263,6 +318,24 @@ func (f *Fake) StopGuest(ctx context.Context, ref *api.GuestRef) error {
 	f.Stops = append(f.Stops, *ref)
 	f.setStatus(ref.VMID, "stopped")
 	return nil
+}
+
+// GuestStatus reports LiveStatus when set, else the GuestList row.
+func (f *Fake) GuestStatus(ctx context.Context, ref *api.GuestRef) (string, error) {
+	f.StatusReads = append(f.StatusReads, *ref)
+	if err := f.fail("GuestStatus"); err != nil {
+		return "", err
+	}
+	if s, ok := f.LiveStatus[ref.VMID]; ok {
+		return s, nil
+	}
+	// status/current asks the node, so an Unlisted guest answers too.
+	for _, g := range append(append([]api.GuestSummary(nil), f.GuestList...), f.Unlisted...) {
+		if g.VMID == ref.VMID {
+			return g.Status, nil
+		}
+	}
+	return "", fmt.Errorf("guest %d: %w", ref.VMID, api.ErrNotFound)
 }
 
 func (f *Fake) MigrateGuest(ctx context.Context, ref *api.GuestRef, target string, online bool) error {
@@ -331,9 +404,17 @@ func (f *Fake) NextID(context.Context) (int, error) {
 func (f *Fake) Raw() api.RawClient { return fakeRaw{f} }
 
 func (f *Fake) setStatus(vmid int, status string) {
+	if _, ok := f.LiveStatus[vmid]; ok {
+		f.LiveStatus[vmid] = status
+	}
 	for i := range f.GuestList {
 		if f.GuestList[i].VMID == vmid {
 			f.GuestList[i].Status = status
+		}
+	}
+	for i := range f.Unlisted {
+		if f.Unlisted[i].VMID == vmid {
+			f.Unlisted[i].Status = status
 		}
 	}
 }
@@ -375,4 +456,234 @@ func (r fakeRaw) PutTask(ctx context.Context, path string, params map[string]any
 func (r fakeRaw) DeleteTask(ctx context.Context, path string) error {
 	r.f.Raws = append(r.f.Raws, RawCall{Method: "DELETE", Path: path})
 	return nil
+}
+
+// --- LXC and storage (M2, ADR-010) ---
+
+// LxcCreateCall records one CreateLxc invocation. Params are kept as
+// sent, create-only keys (password, ssh-public-keys) included.
+type LxcCreateCall struct {
+	Node   string
+	VMID   int
+	Params map[string]any
+}
+
+// LxcUpdateCall records one UpdateLxcConfig invocation.
+type LxcUpdateCall struct {
+	Ref    api.GuestRef
+	Params map[string]any
+}
+
+// DownloadCall records one DownloadURL invocation.
+type DownloadCall struct {
+	Node    string
+	Storage string
+	Params  map[string]any
+}
+
+// lxcCreateOnly are the create parameters Proxmox VE consumes without
+// writing them to the container config.
+var lxcCreateOnly = map[string]bool{
+	"ostemplate":      true,
+	"password":        true,
+	"ssh-public-keys": true,
+	"storage":         true,
+	"pool":            true,
+	"start":           true,
+}
+
+// AddVolume seeds a volume into a node's storage.
+func (f *Fake) AddVolume(node, storage string, v api.StorageVolume) {
+	if f.Volumes == nil {
+		f.Volumes = map[string][]api.StorageVolume{}
+	}
+	key := node + "/" + storage
+	f.Volumes[key] = append(f.Volumes[key], v)
+}
+
+func (f *Fake) LxcConfig(ctx context.Context, ref *api.GuestRef) (map[string]any, error) {
+	if err := f.fail("LxcConfig"); err != nil {
+		return nil, err
+	}
+	cfg, ok := f.Configs[ref.VMID]
+	if !ok || !f.isLxc(ref.VMID) {
+		return nil, fmt.Errorf("container %d: %w", ref.VMID, api.ErrNotFound)
+	}
+	copied := map[string]any{}
+	for k, v := range cfg {
+		copied[k] = v
+	}
+	return copied, nil
+}
+
+func (f *Fake) CreateLxc(ctx context.Context, node string, vmid int, params map[string]any) error {
+	if err := f.fail("CreateLxc"); err != nil {
+		return err
+	}
+	f.LxcCreates = append(f.LxcCreates, LxcCreateCall{Node: node, VMID: vmid, Params: params})
+	config := stringify(params)
+	for k := range lxcCreateOnly {
+		delete(config, k)
+	}
+	hostname, _ := params["hostname"].(string)
+	// The pool is not in the config but shows up in the cluster row.
+	pool, _ := params["pool"].(string)
+	f.AddGuest(api.GuestSummary{VMID: vmid, Name: hostname, Node: node, Type: "lxc", Pool: pool}, config)
+	return nil
+}
+
+func (f *Fake) UpdateLxcConfig(ctx context.Context, ref *api.GuestRef, params map[string]any) error {
+	if err := f.fail("UpdateLxcConfig"); err != nil {
+		return err
+	}
+	f.LxcUpdates = append(f.LxcUpdates, LxcUpdateCall{Ref: *ref, Params: params})
+	if f.Configs == nil {
+		f.Configs = map[int]map[string]any{}
+	}
+	cfg := f.Configs[ref.VMID]
+	if cfg == nil {
+		cfg = map[string]any{}
+		f.Configs[ref.VMID] = cfg
+	}
+	for k, v := range stringify(params) {
+		cfg[k] = v
+	}
+	if hostname, ok := params["hostname"].(string); ok {
+		for i := range f.GuestList {
+			if f.GuestList[i].VMID == ref.VMID {
+				f.GuestList[i].Name = hostname
+			}
+		}
+	}
+	return nil
+}
+
+func (f *Fake) ListNodes(context.Context) ([]api.NodeSummary, error) {
+	if err := f.fail("ListNodes"); err != nil {
+		return nil, err
+	}
+	return append([]api.NodeSummary(nil), f.Nodes...), nil
+}
+
+// NodeGuestRead records one NodeGuests invocation.
+type NodeGuestRead struct {
+	Node string
+	Type string
+}
+
+// Unlist takes the guest out of the cluster list (ListGuests) while the
+// node lists and its config keep it, as Proxmox does until pvestatd
+// catches up with a guest created a moment ago (#119).
+func (f *Fake) Unlist(vmid int) {
+	kept := f.GuestList[:0]
+	for _, g := range f.GuestList {
+		if g.VMID == vmid {
+			f.Unlisted = append(f.Unlisted, g)
+			continue
+		}
+		kept = append(kept, g)
+	}
+	f.GuestList = kept
+}
+
+func (f *Fake) NodeGuests(_ context.Context, node, guestType string) ([]api.GuestSummary, error) {
+	f.NodeGuestReads = append(f.NodeGuestReads, NodeGuestRead{Node: node, Type: guestType})
+	if err := f.fail("NodeGuests"); err != nil {
+		return nil, err
+	}
+	if err := f.NodeGuestsErr[node]; err != nil {
+		return nil, err
+	}
+	var out []api.GuestSummary
+	for _, list := range [][]api.GuestSummary{f.GuestList, f.Unlisted} {
+		for _, g := range list {
+			if g.Node == node && g.Type == guestType {
+				out = append(out, api.GuestSummary{VMID: g.VMID, Name: g.Name, Node: g.Node, Type: g.Type, Status: g.Status})
+			}
+		}
+	}
+	return out, nil
+}
+
+func (f *Fake) NodeNetwork(_ context.Context, node, _ string) ([]api.NodeInterface, error) {
+	if err := f.fail("NodeNetwork"); err != nil {
+		return nil, err
+	}
+	if err := f.NodeNetworkErr[node]; err != nil {
+		return nil, err
+	}
+	return append([]api.NodeInterface(nil), f.NodeNetworks[node]...), nil
+}
+
+func (f *Fake) ListStorage(_ context.Context, node string) ([]api.StorageSummary, error) {
+	if err := f.fail("ListStorage"); err != nil {
+		return nil, err
+	}
+	if err := f.StorageErr[node]; err != nil {
+		return nil, err
+	}
+	return append([]api.StorageSummary(nil), f.Storages[node]...), nil
+}
+
+func (f *Fake) StorageContent(ctx context.Context, node, storage, content string) ([]api.StorageVolume, error) {
+	if err := f.fail("StorageContent"); err != nil {
+		return nil, err
+	}
+	if err := f.ContentErr[node+"/"+storage]; err != nil {
+		return nil, err
+	}
+	var out []api.StorageVolume
+	for _, v := range f.Volumes[node+"/"+storage] {
+		if content == "" || v.Content == content {
+			out = append(out, v)
+		}
+	}
+	return out, nil
+}
+
+// DownloadURL records the call and, like a finished download task,
+// makes "{storage}:{content}/{filename}" appear in StorageContent.
+func (f *Fake) DownloadURL(ctx context.Context, node, storage string, params map[string]any) error {
+	if err := f.fail("DownloadURL"); err != nil {
+		return err
+	}
+	f.Downloads = append(f.Downloads, DownloadCall{Node: node, Storage: storage, Params: params})
+	content := fmt.Sprintf("%v", params["content"])
+	filename := fmt.Sprintf("%v", params["filename"])
+	f.AddVolume(node, storage, api.StorageVolume{
+		VolID:   fmt.Sprintf("%s:%s/%s", storage, content, filename),
+		Content: content,
+	})
+	return nil
+}
+
+func (f *Fake) isLxc(vmid int) bool {
+	for _, g := range append(append([]api.GuestSummary(nil), f.GuestList...), f.Unlisted...) {
+		if g.VMID == vmid {
+			return g.Type == "lxc"
+		}
+	}
+	return false
+}
+
+// GuestInterfaces implements api.Client. Safe for concurrent use.
+func (f *Fake) GuestInterfaces(ctx context.Context, ref *api.GuestRef) ([]api.GuestInterface, error) {
+	f.mu.Lock()
+	f.interfaceCalls = append(f.interfaceCalls, ref.VMID)
+	f.mu.Unlock()
+	if err := f.fail("GuestInterfaces"); err != nil {
+		return nil, err
+	}
+	if err := f.InterfacesErr[ref.VMID]; err != nil {
+		return nil, err
+	}
+	return f.Interfaces[ref.VMID], nil
+}
+
+// InterfaceCalls returns the vmids GuestInterfaces was asked about, in
+// call order.
+func (f *Fake) InterfaceCalls() []int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]int(nil), f.interfaceCalls...)
 }

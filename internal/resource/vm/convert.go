@@ -2,7 +2,6 @@ package vm
 
 import (
 	"fmt"
-	"net/url"
 	"sort"
 	"strings"
 )
@@ -66,12 +65,23 @@ func rawConflicts(name string, spec *Spec) []string {
 // cloudInit.passwordFrom produces cipassword only once resolved, and
 // validation runs before that.
 func probeSpec(spec *Spec) *Spec {
-	if spec.CloudInit == nil || spec.CloudInit.PasswordFrom == "" || spec.CloudInit.resolvedPassword != "" {
+	ci0 := spec.CloudInit
+	if ci0 == nil {
+		return spec
+	}
+	needPassword := ci0.PasswordFrom != "" && ci0.resolvedPassword == ""
+	needKeys := ci0.SSHKeysFrom != nil && len(ci0.SSHKeys) == 0 && len(ci0.resolvedSSHKeys) == 0
+	if !needPassword && !needKeys {
 		return spec
 	}
 	probe := *spec
-	ci := *spec.CloudInit
-	ci.resolvedPassword = "\x00unresolved"
+	ci := *ci0
+	if needPassword {
+		ci.resolvedPassword = "\x00unresolved"
+	}
+	if needKeys {
+		ci.resolvedSSHKeys = []string{"\x00unresolved"}
+	}
 	probe.CloudInit = &ci
 	return &probe
 }
@@ -90,7 +100,7 @@ func cloneParams(name string, spec *Spec, newID int) map[string]any {
 		params["pool"] = spec.Pool
 	}
 	if spec.Description != "" {
-		params["description"] = spec.Description
+		params["description"] = trimDescription(spec.Description)
 	}
 	return params
 }
@@ -118,15 +128,12 @@ func typedConfigParams(name string, spec *Spec) map[string]any {
 		params["cpu"] = spec.Resources.CPU.Type
 	}
 	if spec.Description != "" {
-		params["description"] = spec.Description
+		params["description"] = trimDescription(spec.Description)
 	}
-	// Manual (the default) leaves onboot unmanaged; only the two
-	// strategies that express an intent about boot declare the key.
-	switch spec.RunStrategy {
-	case RunStrategyAlways:
-		params["onboot"] = 1
-	case RunStrategyHalted:
-		params["onboot"] = 0
+	// onboot comes from startOnBoot alone; runStrategy is power only.
+	// Leaving startOnBoot out keeps the key unmanaged.
+	if spec.StartOnBoot != nil {
+		params["onboot"] = boolInt(*spec.StartOnBoot)
 	}
 	if len(spec.Tags) > 0 {
 		tags := append([]string(nil), spec.Tags...)
@@ -143,8 +150,8 @@ func typedConfigParams(name string, spec *Spec) map[string]any {
 		if ci.resolvedPassword != "" {
 			params["cipassword"] = ci.resolvedPassword
 		}
-		if len(ci.SSHKeys) > 0 {
-			params["sshkeys"] = url.PathEscape(strings.Join(ci.SSHKeys, "\n"))
+		if keys := ci.sshKeys(); len(keys) > 0 {
+			params["sshkeys"] = encodeSSHKeys(strings.Join(keys, "\n"))
 		}
 		if ci.IPConfig != "" {
 			params["ipconfig0"] = ci.IPConfig
@@ -172,6 +179,9 @@ func desiredParams(name string, spec *Spec) map[string]any {
 	params := typedConfigParams(name, spec)
 	for _, disk := range spec.Disks {
 		params[disk.Name] = diskAllocationValue(disk)
+	}
+	for _, net := range spec.Networks {
+		params[net.Name] = desiredNetworkValue(net)
 	}
 	mergeRaw(params, spec)
 	return params
@@ -206,8 +216,20 @@ func networkValue(net Network) string {
 		model = "virtio"
 	}
 	value := model + ",bridge=" + net.Bridge
-	if net.Tag > 0 {
-		value += fmt.Sprintf(",tag=%d", net.Tag)
+	if net.Tag != nil && *net.Tag > 0 {
+		value += fmt.Sprintf(",tag=%d", *net.Tag)
+	}
+	return value
+}
+
+// desiredNetworkValue is networkValue for the diff input. `tag: 0` is
+// written as an empty "tag=" so the diff and the update know the key is
+// managed and must be absent; the empty value never reaches the API —
+// canonicalNet drops it and mergeNetValue removes the key.
+func desiredNetworkValue(net Network) string {
+	value := networkValue(net)
+	if net.Tag != nil && *net.Tag == 0 {
+		value += ",tag="
 	}
 	return value
 }
@@ -242,4 +264,12 @@ func optsSuffix(opts map[string]string) string {
 		sb.WriteString(opts[k])
 	}
 	return sb.String()
+}
+
+// boolInt renders a bool the way the Proxmox API writes flags.
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }

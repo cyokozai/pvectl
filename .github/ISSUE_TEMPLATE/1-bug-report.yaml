@@ -1,0 +1,162 @@
+name: Bug report
+description: Something that should work doesn't, or the output or behavior looks wrong
+title: "[Bug] "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ### Not sure which template to pick?
+
+        - **Bug report** (this template) ... something that should work doesn't, or the output or behavior looks wrong
+        - **Feature request** ... you want pvectl to do something it can't do today
+
+        If you are unsure, just use this one. We will sort it out.
+
+        Japanese templates are also available (バグ報告（日本語）). Please choose whichever language you prefer.
+
+        **Please do not report vulnerabilities in a public issue.**
+        See [SECURITY.md](https://github.com/cyokozai/pvectl/blob/main/SECURITY.md) for how to report them.
+
+  - type: checkboxes
+    id: declared-keys
+    attributes:
+      label: One quick check
+      description: |
+        pvectl manages only the keys you declare in the manifest. So
+        **a field you remove from the manifest is not reset to its original value on the server**.
+        This is by design, not a bug ([ADR-005](https://github.com/cyokozai/pvectl/blob/main/docs/adr/ADR-005-purpose-and-non-goals.md); written in Japanese).
+      options:
+        - label: What I am reporting is something other than this behavior
+          required: true
+
+  - type: dropdown
+    id: target-feature
+    attributes:
+      label: Which feature is affected?
+      description: Pick the closest one.
+      options:
+        - get / describe (display)
+        - apply / diff (declarative apply)
+        - delete
+        - start / stop (power operations)
+        - exec (run a command in the guest; VM only)
+        - migrate (move between nodes)
+        - config (config and contexts, including config init)
+        - completion / version
+        - Manifest (spec) syntax, for VirtualMachine or LinuxContainer
+        - Not sure / general
+    validations:
+      required: true
+
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+      description: Describe what happened, as it was.
+      placeholder: apply printed "unchanged", but the setting was not actually applied
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect to happen?
+      placeholder: I expected the memory value in the manifest to be applied to the VM and "configured" to be printed
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: List the commands you ran, in order. Add any messages that were printed along the way.
+      placeholder: |
+        1. pvectl apply -f vm.yaml
+        2. pvectl get vm web-01 -o yaml
+        3. pvectl diff -f vm.yaml
+    validations:
+      required: true
+
+  - type: textarea
+    id: manifest
+    attributes:
+      label: The manifest you used
+      description: |
+        If this happened with `apply` / `diff` / `delete`, please paste it. It makes the investigation much faster.
+        It can be a VirtualMachine or a LinuxContainer.
+
+        **Remove passwords, API tokens, host names, and similar values before pasting.**
+        For `cloudInit.passwordFrom`, the reference string (`env:...` / `file:...`) is enough.
+
+        Example:
+
+        ```yaml
+        apiVersion: pve.io/v1alpha1
+        kind: VirtualMachine
+        metadata:
+          name: web-01
+        spec:
+          targetNode: pve1
+          resources:
+            cpu:
+              cores: 2
+            memory: 2048
+        ```
+      render: yaml
+    validations:
+      required: false
+
+  - type: input
+    id: pvectl-version
+    attributes:
+      label: pvectl version
+      description: "Paste the output of `pvectl version`."
+      placeholder: pvectl version v0.1.0 (commit abc1234)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: frequency
+    attributes:
+      label: Frequency
+      options:
+        - Every time
+        - Sometimes
+        - Only once
+    validations:
+      required: true
+
+  - type: dropdown
+    id: impact
+    attributes:
+      label: Impact on your work
+      options:
+        - Blocks my work
+        - There is a workaround, but it is a hassle
+        - Minor
+    validations:
+      required: true
+
+  - type: textarea
+    id: output
+    attributes:
+      label: Terminal output or screenshots (optional)
+      description: Paste error messages, exit codes, `diff` output, and so on, if you have them.
+      render: shell
+    validations:
+      required: false
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Date, time, and environment (optional)
+      description: |
+        As much as you know. The Proxmox VE version (in the Web UI footer, or the output of `pveversion`),
+        the OS you ran pvectl on, roughly when it happened, and so on.
+      placeholder: |
+        Proxmox VE: pve-manager/8.2.4 (kernel 6.8.8-2-pve)
+        OS: macOS 15.6 arm64
+        When: around 10:30 on 2026-09-16
+    validations:
+      required: false

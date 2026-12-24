@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/cyokozai/pvectl/internal/api"
+	"github.com/cyokozai/pvectl/internal/resource/guestnet"
 	"github.com/cyokozai/pvectl/internal/runtime"
 )
 
@@ -40,23 +41,83 @@ func newVMFromConfig(g api.GuestSummary, cfg map[string]any) *VM {
 	if name == "" {
 		name = g.Name
 	}
+	status := statusFromSummary(g)
+	status.Networks = networksFromConfig(cfg)
 	return &VM{
 		TypeMeta: runtime.TypeMeta{APIVersion: APIVersion, Kind: KindName},
 		Metadata: runtime.ObjectMeta{Name: name},
 		Spec:     spec,
-		Status:   statusFromSummary(g),
+		Status:   status,
 	}
 }
 
 func statusFromSummary(g api.GuestSummary) *Status {
 	return &Status{
-		VMID:   g.VMID,
-		Node:   g.Node,
-		State:  g.Status,
-		Uptime: g.Uptime,
-		CPU:    g.CPU,
-		MaxMem: g.MaxMem,
+		VMID:       g.VMID,
+		Node:       g.Node,
+		State:      g.Status,
+		Uptime:     g.Uptime,
+		CPU:        g.CPU,
+		VCPUs:      g.MaxCPU,
+		MaxMem:     g.MaxMem,
+		MemoryUsed: g.Mem,
+		Disk:       g.Disk,
+		MaxDisk:    g.MaxDisk,
+		DiskRead:   g.DiskRead,
+		DiskWrite:  g.DiskWrite,
+		NetIn:      g.NetIn,
+		NetOut:     g.NetOut,
+		HA:         g.HAState,
+		Lock:       g.Lock,
+		Pool:       g.Pool,
+		Template:   g.Template,
 	}
+}
+
+// networksFromConfig lists every NIC of the config in netN order, with
+// what the hypervisor knows about it.
+func networksFromConfig(cfg map[string]any) []NetworkStatus {
+	var nets []NetworkStatus
+	for key, raw := range cfg {
+		value, ok := raw.(string)
+		if !ok || !rxNetKey.MatchString(key) {
+			continue
+		}
+		n := parseNetValue(value)
+		ns := NetworkStatus{
+			Name:       key,
+			Model:      n.Model,
+			MACAddress: n.MAC,
+			Bridge:     n.Opts["bridge"],
+			Trunks:     n.Opts["trunks"],
+			Firewall:   n.Opts["firewall"] == "1",
+			Rate:       n.Opts["rate"],
+			LinkDown:   n.Opts["link_down"] == "1",
+		}
+		ns.VLAN, _ = strconv.Atoi(n.Opts["tag"])
+		ns.MTU, _ = strconv.Atoi(n.Opts["mtu"])
+		ns.Queues, _ = strconv.Atoi(n.Opts["queues"])
+		nets = append(nets, ns)
+	}
+	sort.Slice(nets, func(i, j int) bool { return netIndex(nets[i].Name) < netIndex(nets[j].Name) })
+	return nets
+}
+
+// netIndex orders net10 after net9.
+func netIndex(key string) int {
+	n, _ := strconv.Atoi(strings.TrimPrefix(key, "net"))
+	return n
+}
+
+// staticAddresses are the static addresses of every ipconfigN, in
+// order: what cloud-init was asked to set, used when the agent gives
+// nothing (ADR-009 §4).
+func staticAddresses(cfg map[string]any) []string {
+	var out []string
+	for i := 0; i < 32; i++ {
+		out = append(out, guestnet.StaticAddresses(cfgString(cfg, fmt.Sprintf("ipconfig%d", i)))...)
+	}
+	return out
 }
 
 // specFromConfig reverse-converts a raw Proxmox config into the
@@ -73,10 +134,11 @@ func specFromConfig(node string, cfg map[string]any) Spec {
 			},
 			Memory: cfgInt(cfg, "memory"),
 		},
-		// Live carries onboot, not an intent: onboot=1 is Always,
-		// anything else maps to Manual so export never asks apply to
-		// stop a VM the user did not ask to stop.
-		RunStrategy: runStrategyFromOnboot(cfgInt(cfg, "onboot")),
+		// onboot is exported as an explicit startOnBoot (a missing key
+		// is 0). runStrategy is left out (Manual): live carries the
+		// current power state, not an intent, so export never asks
+		// apply to start or stop anything.
+		StartOnBoot: startOnBootFromOnboot(cfgInt(cfg, "onboot")),
 		Tags:        splitSortTags(cfgString(cfg, "tags")),
 	}
 
@@ -115,12 +177,11 @@ func specFromConfig(node string, cfg map[string]any) Spec {
 	return spec
 }
 
-// runStrategyFromOnboot maps the live onboot flag back to a strategy.
-func runStrategyFromOnboot(onboot int) RunStrategy {
-	if onboot == 1 {
-		return RunStrategyAlways
-	}
-	return RunStrategyManual
+// startOnBootFromOnboot maps the live onboot flag to an explicit
+// startOnBoot: 1 is true, anything else (absent included) is false.
+func startOnBootFromOnboot(onboot int) *bool {
+	on := onboot == 1
+	return &on
 }
 
 // diskFromValue parses a live disk value; cloud-init drives and CD-ROMs
@@ -141,13 +202,17 @@ func diskFromValue(key, value string) (Disk, bool) {
 
 func netFromValue(key, value string) Network {
 	n := parseNetValue(value)
-	tag, _ := strconv.Atoi(n.Opts["tag"])
-	return Network{
+	net := Network{
 		Name:   key,
 		Bridge: n.Opts["bridge"],
 		Model:  n.Model,
-		Tag:    tag,
 	}
+	// An untagged NIC leaves tag out rather than writing `tag: 0`: the
+	// output then stays round-trippable without claiming the key.
+	if tag, err := strconv.Atoi(n.Opts["tag"]); err == nil && tag > 0 {
+		net.Tag = &tag
+	}
+	return net
 }
 
 // bytesToSizeString renders bytes the way manifests write sizes.

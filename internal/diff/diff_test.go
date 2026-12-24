@@ -109,3 +109,23 @@ func sortJoin(s string) string {
 	}
 	return strings.Join(parts, ";")
 }
+
+// TestRenderMultilineValues is issue #105: every line of a multi-line
+// value carries the -/+ marker, so the output reads as a unified diff.
+func TestRenderMultilineValues(t *testing.T) {
+	res := Result{Entries: []Entry{{
+		Key:     "description",
+		Current: "old first\nshared",
+		Desired: "new first\nshared",
+	}}}
+	var sb strings.Builder
+	if err := res.Render(&sb); err != nil {
+		t.Fatalf("Render() error = %v", err)
+	}
+	want := "--- live\n+++ desired\n" +
+		"-description: old first\n-shared\n" +
+		"+description: new first\n+shared\n"
+	if got := sb.String(); got != want {
+		t.Errorf("Render() =\n%s\nwant\n%s", got, want)
+	}
+}

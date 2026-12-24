@@ -1,12 +1,12 @@
 package vm
 
 import (
-	"net/url"
 	"strings"
 	"testing"
 )
 
-func intPtr(i int) *int { return &i }
+func intPtr(i int) *int    { return &i }
+func boolPtr(b bool) *bool { return &b }
 
 // fullSpec exercises every convertible field, including the ones the
 // legacy converter silently dropped (cpu type, disk cache, cloud-init).
@@ -22,7 +22,7 @@ func fullSpec() *Spec {
 			{Name: "scsi0", Size: "32G", Storage: "local-lvm", Format: "qcow2", Cache: "writeback"},
 		},
 		Networks: []Network{
-			{Name: "net0", Bridge: "vmbr0", Model: "virtio", Tag: 100},
+			{Name: "net0", Bridge: "vmbr0", Model: "virtio", Tag: intPtr(100)},
 		},
 		CloudInit: &CloudInit{
 			User: "admin",
@@ -34,6 +34,7 @@ func fullSpec() *Spec {
 			Nameserver:       "1.1.1.1",
 		},
 		RunStrategy: RunStrategyAlways,
+		StartOnBoot: boolPtr(true),
 		Tags:        []string{"web", "prod"},
 		Description: "test vm",
 	}
@@ -54,7 +55,7 @@ func TestCreateParams(t *testing.T) {
 		"ide2":        "local-lvm:cloudinit",
 		"ciuser":      "admin",
 		"cipassword":  "s3cret",
-		"sshkeys":     url.PathEscape("ssh-ed25519 AAAA test@example"),
+		"sshkeys":     pveEscape("ssh-ed25519 AAAA test@example"),
 		"ipconfig0":   "ip=10.0.0.5/24,gw=10.0.0.1",
 		"nameserver":  "1.1.1.1",
 		"onboot":      1,

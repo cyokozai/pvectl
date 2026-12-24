@@ -8,6 +8,7 @@ configured, and your first VM created from a manifest.
 | | |
 |---|---|
 | [manifests.md](manifests.md) | manifest fields, what `apply` does, secrets, escape hatch |
+| [linuxcontainer.md](linuxcontainer.md) | LXC containers: `unprivileged`, OS templates, root credentials |
 | [development.md](development.md) | 開発・テスト・インストール（コンテナ完結） |
 
 ## 1. Install
@@ -73,6 +74,40 @@ your shell with `pvectl completion bash|zsh|fish|powershell`
 pvectl reads `~/.pvectl/config`, overridable with `--config` or
 `PVECTL_CONFIG`. The file is kubeconfig-shaped: `users` hold credentials,
 `nodes` hold endpoints, and a `context` pairs one of each.
+
+The quickest way to write it is `pvectl config init`. It asks for the server
+URL, the API token (not echoed), whether to verify the TLS certificate, and a
+context name (default: the host name), checks the token with one read-only
+call (`GET /version`), and then adds a node, a user and a context — all named
+after the context — to the file, creating it if needed. A name that is already
+taken is replaced only after you confirm.
+
+```bash
+pvectl config init
+# without questions, e.g. from a script — the token from the environment...
+PVECTL_TOKEN="$(cat ~/pve-token)" pvectl config init \
+  --server https://pve.example.com:8006 --name production
+# ...or from stdin (nothing else is asked)
+pass show pve/token | pvectl config init \
+  --server https://pve.example.com:8006 --name production --token-stdin
+# other flags: --insecure-skip-tls-verify --set-current --overwrite --skip-verify-connection
+```
+
+Values given as flags are not asked again. The token comes from `--token`,
+then `--token-stdin`, then `PVECTL_TOKEN`, and is asked for only when none is
+set; `--token` also exists but leaves the token in your shell history. When
+stdin is not a terminal (or with `--token-stdin`), nothing is asked:
+`--server` and a token are required, a failed connection check is an error,
+and an existing name needs `--overwrite`.
+
+Questions, warnings and hints go to stderr. init warns when the server uses
+`http://` (the token travels unencrypted), when the config directory is open to
+other users, when an overwritten node or user is shared with other contexts,
+and when the existing file has comments or keys pvectl does not know — those
+are not kept when the file is saved. The file is replaced atomically with mode
+0600; if it is a symlink, the link's target is replaced and the link is kept.
+
+To write the file by hand instead:
 
 ```yaml
 apiVersion: v1
@@ -141,7 +176,8 @@ pvectl describe vm web-server
 
 `apply` is idempotent: run it again and it reports `unchanged` without writing
 anything. [manifests.md](manifests.md) explains what it compares, which fields
-are immutable, and how `spec.runStrategy` controls the power state.
+are immutable, and how `spec.runStrategy` and `spec.startOnBoot` control the
+power state and `onboot`.
 
 ## 4. Verbs
 
@@ -155,12 +191,15 @@ are immutable, and how `spec.runStrategy` controls the power state.
 | `start TYPE NAME` / `stop TYPE NAME` | power a guest on or off |
 | `exec TYPE NAME -- CMD` | run a command in a guest via the QEMU guest agent |
 | `migrate TYPE NAME --to NODE` | move a guest to another node |
-| `config SUBCOMMAND` | `view` / `get-contexts` / `current-context` / `use-context` |
+| `config SUBCOMMAND` | `init` / `view` / `get-contexts` / `current-context` / `use-context` |
 | `completion SHELL` | `bash` / `zsh` / `fish` / `powershell` |
 | `version` | version, commit, and build date |
 
 `TYPE` is a kind or one of its aliases: `vm`, `vms`, `virtualmachine`, and
-`virtualmachines` all name `VirtualMachine`. New kinds join through a resource
+`virtualmachines` all name `VirtualMachine`; `ct`, `lxc`, `linuxcontainer`,
+and `linuxcontainers` name `LinuxContainer` (see
+[linuxcontainer.md](linuxcontainer.md)); `node` / `no` and `storage` / `sto`
+name the read-only `Node` and `Storage`. New kinds join through a resource
 registry, so they gain every verb above without a new command.
 
 Global flags, accepted by every verb:
@@ -179,6 +218,7 @@ for work the server rejected.
 `-f` is repeatable and accepts a file, a directory, or `-` for stdin:
 
 ```bash
+pvectl get                            # no type: lists the kinds and their short names, exit 1
 pvectl get vms -o wide
 pvectl get vm web-server -o yaml      # round-trips: applying this reports unchanged
 pvectl apply -f a.yaml -f b.yaml
@@ -187,13 +227,120 @@ cat vm.yaml | pvectl apply -f -
 pvectl delete -f vm.yaml
 ```
 
+`delete` does not stop a running guest. It reads the power state from
+`status/current` and, if the guest is running, exits with an error that says to
+stop it first (`pvectl stop vm web-server`) instead of passing on Proxmox's
+bare 500.
+
+### What `get` reads, per output format
+
+| Output | Reads | Calls |
+|---|---|---|
+| table (default), `-o name` | the cluster resource list | 1 |
+| `-o wide`, `-o yaml`, `-o json` | the list, then each guest's config, and the addresses of each running guest | 1 + up to 2 per guest |
+
+The per-guest reads run in parallel, at most 8 at a time, and the rows keep
+VMID order. A VM's addresses come from the QEMU guest agent, which is asked
+only when the VM runs and its config enables the agent; a container's come
+from `GET /nodes/{node}/lxc/{vmid}/interfaces`, which needs no agent. The
+agent is asked once, never retried, and given up on after 6 seconds, so one
+silent guest costs its own row, not the command.
+
+```console
+$ pvectl get vm
+NAME              VMID   NODE   STATUS    vCPUS   MEMORY
+web               120    pve1   running   4       2048Mi
+
+$ pvectl get vm -o wide
+NAME   VMID   NODE   STATUS    vCPUS   MEMORY   UPTIME   CPU%   MEM-USED   DISK     NETIN   NETOUT   HA        LOCK   POOL   TEMPLATE   IP                MODEL          MAC                                   BRIDGE        VLAN   FW       TAGS
+web    120    pve1   running   4       2048Mi   1h0m     12%    1.0Gi      32.0Gi   3.0Gi   512Mi    started   -      -      -          192.0.2.10 (+2)   virtio,e1000   BC:24:11:00:00:01,BC:24:11:00:00:02   vmbr0,vmbr1   30,-   on,off
+off    122    pve2   stopped   4       4096Mi   -        -      -          16.0Gi   -       -        -         -      lab    -          <stopped>         virtio         BC:24:11:00:00:04                     vmbr0         -      off
+base   100    pve1   stopped   1       512Mi    -        -      -          8.0Gi    -       -        -         -      -      true       <stopped>         virtio         BC:24:11:00:00:09                     vmbr0         -      off
+```
+
+- `TEMPLATE` is `true` for a VM (or container) that was converted to a
+  template, and `-` otherwise. A template is a stopped guest that `clone`
+  reads from, so without the column it looks like any stopped one. `-o yaml`
+  and `-o json` carry the same fact as `status.template: true`; `describe`
+  prints `Template: true`. It is read-only: `apply` ignores `status`.
+
+- `vCPUS` is the number of virtual CPUs the cluster counts: sockets × cores,
+  or `vcpus` when it is set.
+- With several NICs, `MODEL` to `FW` list one value per NIC in `net0`, `net1`,
+  … order; `-` marks a NIC without that value (no VLAN tag, for example).
+- `IP` shows the first address (IPv4 first; loopback and link-local left out)
+  and `(+N)` for the rest. A trailing `*` means the agent gave nothing and the
+  address is the static one in the config (`ipconfigN` for a VM, `ip=` of
+  `netN` for a container). When there is no address, the cell says why:
+  `<stopped>`, `<no agent>` (agent not enabled in the VM config),
+  `<agent not running>`, `<timeout>`, `<forbidden>` (the token lacks
+  `VM.GuestAgent.Audit`, or `VM.Monitor` on older versions), or `<error>`. `describe` and `-v 2` give the full
+  reason.
+
+`-o yaml` and `-o json` carry the same values unabridged under `status`:
+`memoryUsedBytes`, `diskBytes`, `netInBytes`, `ha`, `lock`, `pool`, …,
+`networks` (every NIC with `macAddress`, `bridge`, `vlan`, `firewall`, `rate`,
+`linkDown`, …), `interfaces` (what the guest reports), `ipAddresses`, and
+`ipAddressesFrom` / `ipAddressesError`. `status` is observed, not declared:
+`apply` ignores it, so the output still applies back as `unchanged`.
+
+```yaml
+status:
+    vmid: 200
+    node: pve1
+    state: running
+    vcpus: 2
+    maxMemBytes: 1073741824
+    memoryUsedBytes: 314572800
+    networks:
+        - name: net0
+          model: virtio
+          macAddress: BC:24:11:00:00:20
+          bridge: vmbr0
+          vlan: 42
+          firewall: false
+    interfaces:
+        - name: eth0
+          macAddress: bc:24:11:00:00:20
+          ipAddresses:
+            - 192.0.2.20/24
+    ipAddresses:
+        - 192.0.2.20
+    ipAddressesFrom: guest
+```
+
+### Looking up nodes and storages
+
+`Node` and `Storage` are read-only kinds: they answer what to write in a
+manifest's `spec.targetNode`, `networks[].bridge`, `rootfs.storage`, and
+`osTemplate.volid`. `apply`, `diff`, and `delete` refuse them.
+
+```bash
+pvectl get nodes                  # also: node, no
+pvectl get node -o wide           # adds BRIDGES, one read per online node
+pvectl get storage                # also: storages, sto; one row per node and storage
+pvectl get storage local          # every node that has a storage named local
+pvectl describe storage local     # the vztmpl and iso volids on it, per node
+```
+
+A node that cannot be read costs its own cell or row, not the command:
+`<offline>`, `<forbidden>`, or `<error>`. Proxmox VE leaves out of the
+storage list the storages the token cannot audit (`Datastore.Audit`), so a
+storage missing from the table may be one the token cannot see; a refused
+content read shows `<forbidden>` in `TEMPLATES` / `ISOS`. `-o wide` adds
+`SHARED`, `AVAIL`, and the `TEMPLATES` / `ISOS` counts to the storage table;
+`-o yaml` lists the volids under `status.volumes`. `-o yaml`, `-o json`, and
+`-o name` have no place for a placeholder row, so a node that refuses the
+storage read fails them (an offline node is left out).
+
 ## 5. Imperative verbs
 
 `start`, `stop`, `exec`, and `migrate` are one-off operations. They leave no
 trace in any manifest: nothing about "I ran this once" is a desired state to
 converge on, so nothing about them belongs in `spec`. The declarative
 counterpart for the power state is
-[`spec.runStrategy`](manifests.md#power-state).
+[`spec.runStrategy`](manifests.md#power-state), and for starting at node boot
+`spec.startOnBoot`.
 
 `exec` runs a command inside a guest without SSH, through the QEMU guest
 agent, and adopts the guest's stdout, stderr, and exit code as its own:
@@ -224,5 +371,6 @@ guest actually runs on, it reports an error instead of moving it.
 ## Next
 
 - [manifests.md](manifests.md) — every `spec` field and the exact semantics of `apply`
+- [linuxcontainer.md](linuxcontainer.md) — LXC containers: what differs from a VM
 - [examples/](../../examples/) — annotated manifests for direct create, clone, and multi-document files
 - [../adr/](../adr/) — why pvectl works this way

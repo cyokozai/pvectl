@@ -124,6 +124,29 @@ func (r *Registry) aliasSummary() []string {
 	return names
 }
 
+// KindTable renders the kinds the command line accepts, one per line:
+// the kind, then every name that selects it, sorted by kind. get with
+// no type prints it (#79).
+func (r *Registry) KindTable() string {
+	type row struct{ kind, names string }
+	rows := make([]row, len(r.handlers))
+	width := len("KIND")
+	for i, h := range r.handlers {
+		kind := h.GVK().Kind
+		rows[i] = row{kind, strings.Join(h.Aliases(), ", ")}
+		if len(kind) > width {
+			width = len(kind)
+		}
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].kind < rows[j].kind })
+	var b strings.Builder
+	fmt.Fprintf(&b, "  %-*s  %s\n", width, "KIND", "NAMES")
+	for _, rw := range rows {
+		fmt.Fprintf(&b, "  %-*s  %s\n", width, rw.kind, rw.names)
+	}
+	return b.String()
+}
+
 // gvkStrings renders GVKs for error messages, sorted for stable output.
 func gvkStrings(gvks []runtime.GVK) []string {
 	out := make([]string, len(gvks))

@@ -8,6 +8,7 @@
 | | |
 |---|---|
 | [manifests.jp.md](manifests.jp.md) | マニフェストのフィールド、`apply` の挙動、秘密情報、エスケープハッチ |
+| [linuxcontainer.jp.md](linuxcontainer.jp.md) | LXC コンテナ: `unprivileged`、OS テンプレート、root の初期認証 |
 | [development.md](development.md) | 開発・テスト・インストール（コンテナ完結） |
 
 ## 1. インストール
@@ -73,6 +74,38 @@ docker run --rm -v ~/.pvectl/config:/config:ro pvectl --config /config get vm
 pvectl は `~/.pvectl/config` を読む（`--config` または `PVECTL_CONFIG` で上書き
 可能）。ファイルは kubeconfig と同じ形で、`users` が認証情報、`nodes` が接続先を
 持ち、`context` がその 1 組を対にする。
+
+いちばん手早いのは `pvectl config init` で作る方法である。サーバーの URL、API
+トークン（入力は画面に出ない）、TLS 証明書を検証するか、コンテキスト名（既定は
+ホスト名）を順に聞き、読み取りだけの API を 1 回呼んで（`GET /version`）トークンを
+確かめてから、コンテキスト名と同じ名前の node・user・context を設定ファイルに
+追加する。ファイルが無ければ作る。同じ名前が既にあれば、確認してから置き換える。
+
+```bash
+pvectl config init
+# 質問なしで（スクリプトなど）。トークンは環境変数から渡すか……
+PVECTL_TOKEN="$(cat ~/pve-token)" pvectl config init \
+  --server https://pve.example.com:8006 --name production
+# ……標準入力から渡す（このときは何も聞かない）
+pass show pve/token | pvectl config init \
+  --server https://pve.example.com:8006 --name production --token-stdin
+# ほかのフラグ: --insecure-skip-tls-verify --set-current --overwrite --skip-verify-connection
+```
+
+フラグで渡した値は聞き直さない。トークンは `--token`、`--token-stdin`、
+`PVECTL_TOKEN` の順に探し、どれも無いときだけ聞く。`--token` も使えるが、
+トークンがシェルの履歴に残る。標準入力が端末でないとき（または `--token-stdin`
+のとき）は何も聞かず、`--server` とトークンが必須になり、接続の確認に失敗すると
+エラーになり、既存の名前を置き換えるには `--overwrite` が要る。
+
+質問・警告・案内は標準エラー出力に出る。次のときは警告する: サーバーが `http://`
+のとき（トークンが暗号化されずに流れる）、設定ファイルのディレクトリを他の
+ユーザーが読めるとき、置き換える node / user を他のコンテキストも使っているとき、
+既存のファイルにコメントや pvectl の知らないキーがあるとき（保存すると消える）。
+ファイルは権限 0600 で原子的に置き換える。ファイルが symlink なら、リンク先を
+置き換えてリンクは残す。
+
+手で書く場合は次の形にする。
 
 ```yaml
 apiVersion: v1
@@ -140,8 +173,8 @@ pvectl describe vm web-server
 ```
 
 `apply` は冪等である。もう一度実行すると、何も書き込まずに `unchanged` を報告
-する。何を比較するのか、どのフィールドが immutable なのか、`spec.runStrategy` が
-電源状態をどう制御するのかは [manifests.jp.md](manifests.jp.md) にある。
+する。何を比較するのか、どのフィールドが immutable なのか、`spec.runStrategy` と
+`spec.startOnBoot` が電源状態と `onboot` をどう制御するのかは [manifests.jp.md](manifests.jp.md) にある。
 
 ## 4. 動詞
 
@@ -155,12 +188,15 @@ pvectl describe vm web-server
 | `start TYPE NAME` / `stop TYPE NAME` | ゲストの電源を入れる／切る |
 | `exec TYPE NAME -- CMD` | QEMU guest agent 経由でゲスト内でコマンドを実行 |
 | `migrate TYPE NAME --to NODE` | ゲストを別ノードへ移動 |
-| `config SUBCOMMAND` | `view` / `get-contexts` / `current-context` / `use-context` |
+| `config SUBCOMMAND` | `init` / `view` / `get-contexts` / `current-context` / `use-context` |
 | `completion SHELL` | `bash` / `zsh` / `fish` / `powershell` |
 | `version` | バージョン、コミット、ビルド日時 |
 
 `TYPE` は kind かその別名である。`vm`、`vms`、`virtualmachine`、
-`virtualmachines` はいずれも `VirtualMachine` を指す。新しい kind はリソース
+`virtualmachines` はいずれも `VirtualMachine` を指し、`ct`、`lxc`、
+`linuxcontainer`、`linuxcontainers` は `LinuxContainer` を指す
+（[linuxcontainer.jp.md](linuxcontainer.jp.md)）。`node` / `no` と
+`storage` / `sto` は読み取り専用の `Node` と `Storage` を指す。新しい kind はリソース
 レジストリを通じて参加するので、新しいコマンドなしに上記すべての動詞を得る。
 
 すべての動詞が受け付けるグローバルフラグ:
@@ -179,6 +215,7 @@ exit code に変える。そのため、パイプラインの中の `apply` が�
 `-f` は繰り返し指定でき、ファイル・ディレクトリ・`-`（標準入力）を受け付ける。
 
 ```bash
+pvectl get                            # 種類なし: 使える種類と短縮名を出して終了コード 1
 pvectl get vms -o wide
 pvectl get vm web-server -o yaml      # 往復する: これを apply すると unchanged
 pvectl apply -f a.yaml -f b.yaml
@@ -187,12 +224,113 @@ cat vm.yaml | pvectl apply -f -
 pvectl delete -f vm.yaml
 ```
 
+`delete` は動いているゲストを止めない。電源状態を `status/current` から読み、
+動いていれば Proxmox の 500 をそのまま出す代わりに、先に止めるよう案内する
+エラー（`pvectl stop vm web-server`）で終わる。
+
+### `get` が出力の形式ごとに読むもの
+
+| 出力 | 読むもの | 呼び出しの回数 |
+|---|---|---|
+| 表（既定）、`-o name` | クラスタのリソース一覧 | 1 |
+| `-o wide`、`-o yaml`、`-o json` | 一覧と、各ゲストの config、動いているゲストのアドレス | 1 + ゲストごとに最大 2 |
+
+ゲストごとの読み取りは同時に 8 本までの並列で行い、行は VMID の順のまま出す。
+VM のアドレスは QEMU ゲストエージェントから読む。問い合わせるのは、VM が動いていて
+config でエージェントが有効なときだけである。コンテナのアドレスはエージェント不要の
+`GET /nodes/{node}/lxc/{vmid}/interfaces` から読む。エージェントへの問い合わせは
+1 回きりで再試行せず、6 秒で諦める。応答しないゲストが 1 台あっても、その行が
+欠けるだけでコマンドは終わる。
+
+```console
+$ pvectl get vm
+NAME              VMID   NODE   STATUS    vCPUS   MEMORY
+web               120    pve1   running   4       2048Mi
+
+$ pvectl get vm -o wide
+NAME   VMID   NODE   STATUS    vCPUS   MEMORY   UPTIME   CPU%   MEM-USED   DISK     NETIN   NETOUT   HA        LOCK   POOL   TEMPLATE   IP                MODEL          MAC                                   BRIDGE        VLAN   FW       TAGS
+web    120    pve1   running   4       2048Mi   1h0m     12%    1.0Gi      32.0Gi   3.0Gi   512Mi    started   -      -      -          192.0.2.10 (+2)   virtio,e1000   BC:24:11:00:00:01,BC:24:11:00:00:02   vmbr0,vmbr1   30,-   on,off
+off    122    pve2   stopped   4       4096Mi   -        -      -          16.0Gi   -       -        -         -      lab    -          <stopped>         virtio         BC:24:11:00:00:04                     vmbr0         -      off
+base   100    pve1   stopped   1       512Mi    -        -      -          8.0Gi    -       -        -         -      -      true       <stopped>         virtio         BC:24:11:00:00:09                     vmbr0         -      off
+```
+
+- `TEMPLATE` は、テンプレートに変換した VM（コンテナ）で `true`、そうでなければ `-`。
+  テンプレートは `clone` の元になる停止中のゲストで、この列が無いと普通の停止中のゲストと
+  見分けが付かない。`-o yaml` と `-o json` は同じ事実を `status.template: true` で出し、
+  `describe` は `Template: true` を出す。読み取り専用で、`apply` は `status` を無視する
+
+- `vCPUS` はクラスタが数える仮想 CPU の数（ソケット数 × コア数。`vcpus` を設定していればその値）
+- NIC が複数あると、`MODEL` から `FW` までの列は NIC ごとの値を `net0`、`net1`、… の順に
+  カンマでつなぐ。値の無い NIC（VLAN タグが無いなど）は `-` で示す
+- `IP` は最初のアドレス（IPv4 が先。ループバックとリンクローカルは除く）と、残りの数 `(+N)` を出す。
+  末尾の `*` は、エージェントから何も得られず、config の静的な値（VM は `ipconfigN`、
+  コンテナは `netN` の `ip=`）で補ったことを示す。アドレスが無いときは理由を出す:
+  `<stopped>`、`<no agent>`（VM の config でエージェントが無効）、`<agent not running>`、
+  `<timeout>`、`<forbidden>`（トークンに `VM.GuestAgent.Audit`（古い版では `VM.Monitor`）が無い）、`<error>`。
+  詳しい理由は `describe` と `-v 2` に出る
+
+`-o yaml` と `-o json` は、同じ値を省略せずに `status` の下に出す: `memoryUsedBytes`、
+`diskBytes`、`netInBytes`、`ha`、`lock`、`pool` など、`networks`（全 NIC の `macAddress`、
+`bridge`、`vlan`、`firewall`、`rate`、`linkDown` など）、`interfaces`（ゲストが報告する IF）、
+`ipAddresses`、`ipAddressesFrom` / `ipAddressesError`。`status` は宣言ではなく観測した値で、
+`apply` は無視する。出力をそのまま apply しても `unchanged` になる。
+
+```yaml
+status:
+    vmid: 200
+    node: pve1
+    state: running
+    vcpus: 2
+    maxMemBytes: 1073741824
+    memoryUsedBytes: 314572800
+    networks:
+        - name: net0
+          model: virtio
+          macAddress: BC:24:11:00:00:20
+          bridge: vmbr0
+          vlan: 42
+          firewall: false
+    interfaces:
+        - name: eth0
+          macAddress: bc:24:11:00:00:20
+          ipAddresses:
+            - 192.0.2.20/24
+    ipAddresses:
+        - 192.0.2.20
+    ipAddressesFrom: guest
+```
+
+### ノードとストレージを調べる
+
+`Node` と `Storage` は読み取り専用の kind で、マニフェストの `spec.targetNode`、
+`networks[].bridge`、`rootfs.storage`、`osTemplate.volid` に何を書けばよいかを
+答える。`apply`、`diff`、`delete` はこれらを受け付けない。
+
+```bash
+pvectl get nodes                  # node、no でもよい
+pvectl get node -o wide           # BRIDGES 列が付く。online のノードごとに 1 回読む
+pvectl get storage                # storages、sto でもよい。行はノードとストレージの組ごと
+pvectl get storage local          # local という名前のストレージを持つ全ノードの行
+pvectl describe storage local     # ノードごとに、そこにある vztmpl と iso の volid
+```
+
+読めなかったノードは、コマンド全体ではなくそのセルか行だけで済む。
+`<offline>`、`<forbidden>`、`<error>` のいずれかを示す。Proxmox VE は、トークンが
+監査できない（`Datastore.Audit` が無い）ストレージを一覧から省くので、表に無い
+ストレージはトークンから見えていないだけかもしれない。中身の読み取りを拒まれた
+ときは `TEMPLATES` / `ISOS` に `<forbidden>` が出る。ストレージの
+`-o wide` は `SHARED`、`AVAIL`、`TEMPLATES` / `ISOS` の数を足し、`-o yaml` は
+`status.volumes` に volid を並べる。`-o yaml`・`-o json`・`-o name` には理由を
+示す行を置く場所が無いので、ストレージの読み取りを拒んだノードがあれば失敗する
+（offline のノードは省く）。
+
 ## 5. 命令的動詞
 
 `start`、`stop`、`exec`、`migrate` は 1 回限りの操作である。これらはどのマニフェストにも
 痕跡を残さない。「一度これを実行した」は収束すべき望ましい状態ではないので、
 `spec` に属するものが何もない。電源状態についての宣言的な対応物は
-[`spec.runStrategy`](manifests.jp.md#電源状態) である。
+[`spec.runStrategy`](manifests.jp.md#電源状態)、ノード起動時の自動起動については
+`spec.startOnBoot` である。
 
 `exec` は SSH を使わず、QEMU guest agent 経由でゲスト内でコマンドを実行し、
 ゲスト側の stdout・stderr・exit code を自分のものとして引き受ける。
@@ -222,5 +360,6 @@ pvectl migrate vm web-server --to pve2 --online
 ## 次に読むもの
 
 - [manifests.jp.md](manifests.jp.md) — `spec` の全フィールドと `apply` の正確な意味論
+- [linuxcontainer.jp.md](linuxcontainer.jp.md) — LXC コンテナ: VM と違う点
 - [examples/](../../examples/) — 直接作成・クローン・マルチドキュメントの注釈付きマニフェスト
 - [../adr/](../adr/) — pvectl がこう動く理由

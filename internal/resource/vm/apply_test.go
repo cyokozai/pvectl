@@ -2,6 +2,7 @@ package vm
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -78,6 +79,7 @@ spec:
     ipConfig: ip=10.0.0.5/24,gw=10.0.0.1
     nameserver: 1.1.1.1
   runStrategy: Always
+  startOnBoot: true
   tags: [web, prod]
 `
 
@@ -465,7 +467,7 @@ func TestApplyRunStrategy(t *testing.T) {
 		}
 	})
 
-	t.Run("Halted stops a running VM and sets onboot=0", func(t *testing.T) {
+	t.Run("Halted stops a running VM and leaves onboot alone", func(t *testing.T) {
 		f := seededFake()
 		res, err := apply(t, f, halted, resource.ApplyOptions{})
 		if err != nil {
@@ -474,11 +476,69 @@ func TestApplyRunStrategy(t *testing.T) {
 		if len(f.Stops) != 1 || f.Stops[0].VMID != 100 {
 			t.Fatalf("Stops = %+v, want one stop of vmid 100", f.Stops)
 		}
-		if len(f.Updates) != 1 || f.Updates[0].Params["onboot"] != 0 {
-			t.Errorf("Updates = %+v, want onboot=0", f.Updates)
+		// runStrategy is power only: startOnBoot: true still matches the
+		// live onboot=1, so there is no config PUT.
+		if len(f.Updates) != 0 {
+			t.Errorf("Updates = %+v, want none", f.Updates)
 		}
 		if res.Action != resource.ActionConfigured {
 			t.Errorf("Action = %v", res.Action)
+		}
+	})
+
+	// The cluster row lags behind a start or stop by a few seconds
+	// (pvestatd), so runStrategy reads the live status/current (#109).
+	t.Run("Always reads the live state, not the lagging cluster row", func(t *testing.T) {
+		f := seededFake()
+		f.LiveStatus = map[int]string{100: "stopped"} // cluster row still says running
+		res, err := apply(t, f, existingVMManifest, resource.ApplyOptions{})
+		if err != nil {
+			t.Fatalf("Apply() error = %v", err)
+		}
+		if len(f.Starts) != 1 || f.Starts[0].VMID != 100 {
+			t.Fatalf("Starts = %+v, want one start of vmid 100", f.Starts)
+		}
+		if res.Action != resource.ActionConfigured {
+			t.Errorf("Action = %v, want configured", res.Action)
+		}
+	})
+
+	t.Run("Halted reads the live state, not the lagging cluster row", func(t *testing.T) {
+		f := seededFake()
+		f.GuestList[0].Status = "stopped"
+		f.LiveStatus = map[int]string{100: "running"} // cluster row still says stopped
+		res, err := apply(t, f, halted, resource.ApplyOptions{})
+		if err != nil {
+			t.Fatalf("Apply() error = %v", err)
+		}
+		if len(f.Stops) != 1 || f.Stops[0].VMID != 100 {
+			t.Fatalf("Stops = %+v, want one stop of vmid 100", f.Stops)
+		}
+		if res.Action != resource.ActionConfigured {
+			t.Errorf("Action = %v, want configured", res.Action)
+		}
+	})
+
+	t.Run("Manual and omitted do not read status/current", func(t *testing.T) {
+		for label, doc := range map[string]string{"explicit": manual, "omitted": undeclared} {
+			f := seededFake()
+			if _, err := apply(t, f, doc, resource.ApplyOptions{}); err != nil {
+				t.Fatalf("%s: Apply() error = %v", label, err)
+			}
+			if len(f.StatusReads) != 0 {
+				t.Errorf("%s: status/current reads = %+v, want none", label, f.StatusReads)
+			}
+		}
+	})
+
+	t.Run("a failed status/current read fails the apply", func(t *testing.T) {
+		f := seededFake()
+		f.Err = map[string]error{"GuestStatus": errors.New("boom")}
+		if _, err := apply(t, f, existingVMManifest, resource.ApplyOptions{}); err == nil || !strings.Contains(err.Error(), "boom") {
+			t.Fatalf("Apply() error = %v, want the status read failure", err)
+		}
+		if len(f.Starts)+len(f.Stops)+len(f.Updates) != 0 {
+			t.Errorf("writes after a failed read: %+v %+v %+v", f.Starts, f.Stops, f.Updates)
 		}
 	})
 
@@ -492,8 +552,8 @@ func TestApplyRunStrategy(t *testing.T) {
 			if len(f.Starts)+len(f.Stops) != 0 {
 				t.Errorf("%s: power calls = %+v %+v", label, f.Starts, f.Stops)
 			}
-			// onboot stays unmanaged: live has onboot=1 and the manifest
-			// does not declare it, so it is not a diff.
+			// startOnBoot: true matches the live onboot=1, so it is not
+			// a diff either.
 			if res.Action != resource.ActionUnchanged {
 				t.Errorf("%s: Action = %v, want unchanged (diff %+v)", label, res.Action, res.Diff)
 			}
@@ -509,8 +569,9 @@ func TestApplyRunStrategy(t *testing.T) {
 		if len(f.Starts) != 1 || f.Starts[0].VMID != 105 {
 			t.Errorf("Starts = %+v, want the new vmid started", f.Starts)
 		}
-		if f.Creates[0].Params["onboot"] != 1 {
-			t.Errorf("create params onboot = %#v", f.Creates[0].Params["onboot"])
+		// runStrategy alone does not generate onboot.
+		if v, has := f.Creates[0].Params["onboot"]; has {
+			t.Errorf("create params onboot = %#v, want absent", v)
 		}
 	})
 
@@ -533,14 +594,6 @@ func TestApplyRunStrategy(t *testing.T) {
 		_, err := apply(t, seededFake(), doc, resource.ApplyOptions{})
 		if err == nil || !strings.Contains(err.Error(), "spec.runStrategy") {
 			t.Fatalf("Apply() error = %v, want runStrategy validation error", err)
-		}
-	})
-
-	t.Run("the removed startOnBoot field points at runStrategy", func(t *testing.T) {
-		doc := strings.Replace(existingVMManifest, "runStrategy: Always", "startOnBoot: true", 1)
-		_, err := apply(t, seededFake(), doc, resource.ApplyOptions{})
-		if err == nil || !strings.Contains(err.Error(), "runStrategy") {
-			t.Fatalf("Apply() error = %v, want a hint naming runStrategy", err)
 		}
 	})
 }
@@ -681,7 +734,9 @@ spec:
   resources:
     memory: 0
 `
-	_, err := apply(t, seededFake(), invalid, resource.ApplyOptions{})
+	// Without the server, create and update cannot be told apart, so a
+	// client dry-run reports the create-only sizing rules too.
+	_, err := apply(t, seededFake(), invalid, resource.ApplyOptions{DryRun: resource.DryRunClient})
 	if err == nil {
 		t.Fatal("Apply() error = nil, want validation error")
 	}
@@ -689,6 +744,13 @@ spec:
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("validation error %q missing %q", err.Error(), want)
 		}
+	}
+
+	// A real apply stops at what is wrong with every manifest; sizing
+	// is decided only after the live lookup (#71).
+	_, err = apply(t, seededFake(), invalid, resource.ApplyOptions{})
+	if err == nil || !strings.Contains(err.Error(), "targetNode") {
+		t.Fatalf("Apply() error = %v, want the targetNode error", err)
 	}
 }
 
@@ -733,7 +795,7 @@ func TestGetYAMLRoundTrip(t *testing.T) {
 	// get -o yaml output must decode and apply as unchanged.
 	h := NewHandler()
 	f := seededFake()
-	obj, err := h.Get(context.Background(), f, "web-server")
+	obj, err := h.Get(context.Background(), f, "web-server", resource.ReadOptions{})
 	if err != nil {
 		t.Fatalf("Get() error = %v", err)
 	}
@@ -747,5 +809,280 @@ func TestGetYAMLRoundTrip(t *testing.T) {
 	}
 	if res.Action != resource.ActionUnchanged {
 		t.Errorf("round-trip Action = %v, want unchanged (diff %+v)\nyaml:\n%s", res.Action, res.Diff, data)
+	}
+}
+
+// TestApplyUpdateKeepsUnwrittenNICSubKeys: a config PUT replaces the
+// whole netN value, so the sub-keys the manifest does not write — the
+// MAC above all — must be carried over from live (ADR-005). Otherwise a
+// bridge change quietly hands the VM a new MAC, and with DHCP a new IP.
+func TestApplyUpdateKeepsUnwrittenNICSubKeys(t *testing.T) {
+	const liveNet0 = "virtio=BC:24:11:AA:BB:CC,bridge=vmbr0,firewall=1,queues=4,tag=100"
+
+	t.Run("bridge change keeps the MAC and unwritten options", func(t *testing.T) {
+		f := seededFake()
+		f.Configs[100]["net0"] = liveNet0
+		doc := strings.Replace(existingVMManifest, "bridge: vmbr0", "bridge: vmbr1", 1)
+		res, err := apply(t, f, doc, resource.ApplyOptions{})
+		if err != nil {
+			t.Fatalf("Apply() error = %v", err)
+		}
+		if len(f.Updates) != 1 {
+			t.Fatalf("Updates = %+v", f.Updates)
+		}
+		want := "virtio=BC:24:11:AA:BB:CC,bridge=vmbr1,firewall=1,queues=4,tag=100"
+		if got := f.Updates[0].Params["net0"]; got != want {
+			t.Errorf("net0 = %#v, want %q", got, want)
+		}
+		if res.Diff == nil || len(res.Diff.Entries) != 1 || res.Diff.Entries[0].Key != "net0" {
+			t.Errorf("Diff = %+v, want only net0", res.Diff)
+		}
+	})
+
+	t.Run("tag change keeps the MAC", func(t *testing.T) {
+		f := seededFake()
+		f.Configs[100]["net0"] = liveNet0
+		doc := strings.Replace(existingVMManifest, "tag: 100", "tag: 200", 1)
+		if _, err := apply(t, f, doc, resource.ApplyOptions{}); err != nil {
+			t.Fatalf("Apply() error = %v", err)
+		}
+		if len(f.Updates) != 1 {
+			t.Fatalf("Updates = %+v", f.Updates)
+		}
+		want := "virtio=BC:24:11:AA:BB:CC,bridge=vmbr0,firewall=1,queues=4,tag=200"
+		if got := f.Updates[0].Params["net0"]; got != want {
+			t.Errorf("net0 = %#v, want %q", got, want)
+		}
+	})
+
+	t.Run("model change keeps the MAC under the new model", func(t *testing.T) {
+		f := seededFake()
+		f.Configs[100]["net0"] = liveNet0
+		doc := strings.Replace(existingVMManifest, "model: virtio", "model: e1000", 1)
+		if _, err := apply(t, f, doc, resource.ApplyOptions{}); err != nil {
+			t.Fatalf("Apply() error = %v", err)
+		}
+		if len(f.Updates) != 1 {
+			t.Fatalf("Updates = %+v", f.Updates)
+		}
+		want := "e1000=BC:24:11:AA:BB:CC,bridge=vmbr0,firewall=1,queues=4,tag=100"
+		if got := f.Updates[0].Params["net0"]; got != want {
+			t.Errorf("net0 = %#v, want %q", got, want)
+		}
+	})
+
+	t.Run("a new NIC slot is written as declared", func(t *testing.T) {
+		f := seededFake()
+		doc := strings.Replace(existingVMManifest, "      tag: 100\n", "      tag: 100\n    - name: net1\n      bridge: vmbr1\n", 1)
+		if _, err := apply(t, f, doc, resource.ApplyOptions{}); err != nil {
+			t.Fatalf("Apply() error = %v", err)
+		}
+		if len(f.Updates) != 1 {
+			t.Fatalf("Updates = %+v", f.Updates)
+		}
+		if got := f.Updates[0].Params["net1"]; got != "virtio,bridge=vmbr1" {
+			t.Errorf("net1 = %#v, want the manifest value", got)
+		}
+	})
+}
+
+// TestApplyNICUntagged: `tag: 0` declares "no VLAN tag", which is
+// distinct from leaving tag out (unmanaged, live kept as is). Without
+// it there is no way to take a tag off through the manifest.
+func TestApplyNICUntagged(t *testing.T) {
+	const liveNet0 = "virtio=BC:24:11:AA:BB:CC,bridge=vmbr0,tag=100"
+	untagged := strings.Replace(existingVMManifest, "tag: 100", "tag: 0", 1)
+	omitted := strings.Replace(existingVMManifest, "      tag: 100\n", "", 1)
+
+	t.Run("tag 0 removes a live tag and keeps the MAC", func(t *testing.T) {
+		f := seededFake()
+		f.Configs[100]["net0"] = liveNet0
+		res, err := apply(t, f, untagged, resource.ApplyOptions{})
+		if err != nil {
+			t.Fatalf("Apply() error = %v", err)
+		}
+		if res.Action != resource.ActionConfigured {
+			t.Fatalf("Action = %v, want configured", res.Action)
+		}
+		if res.Diff == nil || len(res.Diff.Entries) != 1 || res.Diff.Entries[0].Key != "net0" {
+			t.Fatalf("Diff = %+v, want only net0", res.Diff)
+		}
+		if e := res.Diff.Entries[0]; !strings.Contains(e.Current, "tag=100") || strings.Contains(e.Desired, "tag") {
+			t.Errorf("Diff entry = %+v, want live tag=100 against no tag", e)
+		}
+		if len(f.Updates) != 1 {
+			t.Fatalf("Updates = %+v", f.Updates)
+		}
+		if got := f.Updates[0].Params["net0"]; got != "virtio=BC:24:11:AA:BB:CC,bridge=vmbr0" {
+			t.Errorf("net0 = %#v, want the MAC kept and the tag dropped", got)
+		}
+	})
+
+	t.Run("tag 0 against an untagged NIC is unchanged", func(t *testing.T) {
+		f := seededFake()
+		f.Configs[100]["net0"] = "virtio=BC:24:11:AA:BB:CC,bridge=vmbr0"
+		res, err := apply(t, f, untagged, resource.ApplyOptions{})
+		if err != nil {
+			t.Fatalf("Apply() error = %v", err)
+		}
+		if res.Action != resource.ActionUnchanged {
+			t.Errorf("Action = %v, want unchanged (diff %+v)", res.Action, res.Diff)
+		}
+	})
+
+	t.Run("omitted tag is unmanaged and the live tag stays", func(t *testing.T) {
+		f := seededFake()
+		f.Configs[100]["net0"] = liveNet0
+		res, err := apply(t, f, omitted, resource.ApplyOptions{})
+		if err != nil {
+			t.Fatalf("Apply() error = %v", err)
+		}
+		if res.Action != resource.ActionUnchanged {
+			t.Errorf("Action = %v, want unchanged (diff %+v)", res.Action, res.Diff)
+		}
+	})
+
+	t.Run("omitted tag keeps the live tag when another sub-key changes", func(t *testing.T) {
+		f := seededFake()
+		f.Configs[100]["net0"] = liveNet0
+		doc := strings.Replace(omitted, "bridge: vmbr0", "bridge: vmbr1", 1)
+		if _, err := apply(t, f, doc, resource.ApplyOptions{}); err != nil {
+			t.Fatalf("Apply() error = %v", err)
+		}
+		if len(f.Updates) != 1 {
+			t.Fatalf("Updates = %+v", f.Updates)
+		}
+		if got := f.Updates[0].Params["net0"]; got != "virtio=BC:24:11:AA:BB:CC,bridge=vmbr1,tag=100" {
+			t.Errorf("net0 = %#v, want the live tag kept", got)
+		}
+	})
+
+	t.Run("pvectl diff shows the tag being removed", func(t *testing.T) {
+		f := seededFake()
+		f.Configs[100]["net0"] = liveNet0
+		res, err := NewHandler().Diff(context.Background(), f, manifest(t, untagged))
+		if err != nil {
+			t.Fatalf("Diff() error = %v", err)
+		}
+		if len(res.Entries) != 1 || res.Entries[0].Key != "net0" {
+			t.Fatalf("Diff = %+v, want only net0", res.Entries)
+		}
+		var sb strings.Builder
+		if err := res.Render(&sb); err != nil {
+			t.Fatal(err)
+		}
+		out := sb.String()
+		if !strings.Contains(out, "-net0: model=virtio,bridge=vmbr0,tag=100\n") ||
+			!strings.Contains(out, "+net0: model=virtio,bridge=vmbr0\n") {
+			t.Errorf("rendered diff =\n%s", out)
+		}
+	})
+
+	t.Run("a new NIC slot with tag 0 is written without a tag", func(t *testing.T) {
+		f := seededFake()
+		doc := strings.Replace(existingVMManifest, "      tag: 100\n",
+			"      tag: 100\n    - name: net1\n      bridge: vmbr1\n      tag: 0\n", 1)
+		if _, err := apply(t, f, doc, resource.ApplyOptions{}); err != nil {
+			t.Fatalf("Apply() error = %v", err)
+		}
+		if len(f.Updates) != 1 {
+			t.Fatalf("Updates = %+v", f.Updates)
+		}
+		if got := f.Updates[0].Params["net1"]; got != "virtio,bridge=vmbr1" {
+			t.Errorf("net1 = %#v, want no tag", got)
+		}
+	})
+
+	t.Run("create with tag 0 sends no tag", func(t *testing.T) {
+		f := seededFake()
+		doc := newVMManifest + "  networks:\n    - name: net0\n      bridge: vmbr0\n      tag: 0\n"
+		if _, err := apply(t, f, doc, resource.ApplyOptions{}); err != nil {
+			t.Fatalf("Apply() error = %v", err)
+		}
+		if len(f.Creates) != 1 {
+			t.Fatalf("Creates = %+v", f.Creates)
+		}
+		if got := f.Creates[0].Params["net0"]; got != "virtio,bridge=vmbr0" {
+			t.Errorf("net0 = %#v, want no tag", got)
+		}
+	})
+
+	t.Run("round-trip of an untagged NIC stays unchanged", func(t *testing.T) {
+		h := NewHandler()
+		f := seededFake()
+		f.Configs[100]["net0"] = "virtio=BC:24:11:AA:BB:CC,bridge=vmbr0"
+		obj, err := h.Get(context.Background(), f, "web-server", resource.ReadOptions{})
+		if err != nil {
+			t.Fatalf("Get() error = %v", err)
+		}
+		data, err := yaml.Marshal(obj)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), "tag:") {
+			t.Errorf("get -o yaml of an untagged NIC must not write tag\n%s", data)
+		}
+		res, err := apply(t, f, string(data), resource.ApplyOptions{})
+		if err != nil {
+			t.Fatalf("Apply(get output) error = %v", err)
+		}
+		if res.Action != resource.ActionUnchanged {
+			t.Errorf("round-trip Action = %v, want unchanged (diff %+v)", res.Action, res.Diff)
+		}
+	})
+}
+
+// TestDecodeNICTagZeroVersusOmitted: the two must stay distinguishable
+// after decoding, since they mean opposite things.
+func TestDecodeNICTagZeroVersusOmitted(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		doc  string
+		want *int
+	}{
+		{"omitted", strings.Replace(existingVMManifest, "      tag: 100\n", "", 1), nil},
+		{"zero", strings.Replace(existingVMManifest, "tag: 100", "tag: 0", 1), intPtr(0)},
+		{"set", existingVMManifest, intPtr(100)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec, err := decodeSpec(manifest(t, tc.doc))
+			if err != nil {
+				t.Fatalf("decodeSpec() error = %v", err)
+			}
+			got := spec.Networks[0].Tag
+			switch {
+			case tc.want == nil && got != nil:
+				t.Errorf("Tag = %d, want nil", *got)
+			case tc.want != nil && (got == nil || *got != *tc.want):
+				t.Errorf("Tag = %v, want %d", got, *tc.want)
+			}
+		})
+	}
+}
+
+func TestApplyNICTagRange(t *testing.T) {
+	for _, tc := range []struct {
+		tag     string
+		wantErr bool
+	}{
+		{"-1", true},
+		{"0", false},
+		{"1", false},
+		{"4094", false},
+		{"4095", true},
+	} {
+		t.Run("tag "+tc.tag, func(t *testing.T) {
+			doc := strings.Replace(existingVMManifest, "tag: 100", "tag: "+tc.tag, 1)
+			_, err := apply(t, seededFake(), doc, resource.ApplyOptions{DryRun: resource.DryRunServer})
+			if tc.wantErr {
+				if err == nil || !strings.Contains(err.Error(), "spec.networks[0].tag") {
+					t.Errorf("Apply() error = %v, want a spec.networks[0].tag range error", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Errorf("Apply() error = %v, want nil", err)
+			}
+		})
 	}
 }

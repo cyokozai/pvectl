@@ -3,7 +3,6 @@ package vm
 import (
 	"context"
 	"errors"
-	"net/url"
 	"strings"
 	"testing"
 
@@ -29,7 +28,7 @@ func liveConfig() map[string]any {
 		"ide2":        "local-lvm:vm-100-cloudinit,media=cdrom",
 		"ciuser":      "admin",
 		"cipassword":  "**********",
-		"sshkeys":     url.QueryEscape("ssh-ed25519 AAAA test@example"),
+		"sshkeys":     pveEscape("ssh-ed25519 AAAA test@example"),
 		"ipconfig0":   "ip=10.0.0.5/24,gw=10.0.0.1",
 		"nameserver":  "1.1.1.1",
 		"onboot":      "1",
@@ -41,7 +40,10 @@ func liveConfig() map[string]any {
 }
 
 func seededFake() *apitest.Fake {
-	f := &apitest.Fake{NextIDValue: 105}
+	f := &apitest.Fake{NextIDValue: 105, Nodes: []api.NodeSummary{
+		{Name: "pve1", Status: "online"},
+		{Name: "pve2", Status: "online"},
+	}}
 	f.AddGuest(api.GuestSummary{
 		VMID: 100, Name: "web-server", Node: "pve1", Status: "running",
 		MaxCPU: 2, MaxMem: 2048 * 1024 * 1024, Uptime: 3600, Tags: []string{"prod", "web"},
@@ -75,7 +77,7 @@ func TestHandlerIdentity(t *testing.T) {
 
 func TestHandlerList(t *testing.T) {
 	h := NewHandler()
-	objs, err := h.List(context.Background(), seededFake())
+	objs, err := h.List(context.Background(), seededFake(), resource.ReadOptions{})
 	if err != nil {
 		t.Fatalf("List() error = %v", err)
 	}
@@ -94,7 +96,7 @@ func TestHandlerList(t *testing.T) {
 
 func TestHandlerColumns(t *testing.T) {
 	h := NewHandler()
-	objs, _ := h.List(context.Background(), seededFake())
+	objs, _ := h.List(context.Background(), seededFake(), resource.ReadOptions{})
 
 	var sb strings.Builder
 	if err := printer.Print(&sb, printer.FormatWide, objs, h.Columns(true)); err != nil {
@@ -112,7 +114,7 @@ func TestHandlerGet(t *testing.T) {
 	h := NewHandler()
 
 	t.Run("full round-trippable object", func(t *testing.T) {
-		obj, err := h.Get(context.Background(), seededFake(), "web-server")
+		obj, err := h.Get(context.Background(), seededFake(), "web-server", resource.ReadOptions{})
 		if err != nil {
 			t.Fatalf("Get() error = %v", err)
 		}
@@ -126,7 +128,7 @@ func TestHandlerGet(t *testing.T) {
 		if len(vm.Spec.Disks) != 1 || vm.Spec.Disks[0].Name != "scsi0" || vm.Spec.Disks[0].Size != "32G" || vm.Spec.Disks[0].Cache != "writeback" {
 			t.Errorf("disks = %+v", vm.Spec.Disks)
 		}
-		if len(vm.Spec.Networks) != 1 || vm.Spec.Networks[0].Bridge != "vmbr0" || vm.Spec.Networks[0].Tag != 100 {
+		if len(vm.Spec.Networks) != 1 || vm.Spec.Networks[0].Bridge != "vmbr0" || vm.Spec.Networks[0].Tag == nil || *vm.Spec.Networks[0].Tag != 100 {
 			t.Errorf("networks = %+v", vm.Spec.Networks)
 		}
 		if vm.Spec.CloudInit == nil || vm.Spec.CloudInit.User != "admin" || len(vm.Spec.CloudInit.SSHKeys) != 1 {
@@ -135,36 +137,40 @@ func TestHandlerGet(t *testing.T) {
 		if vm.Spec.CloudInit.PasswordFrom != "" {
 			t.Error("masked cipassword must not be read back into the spec")
 		}
-		if vm.Spec.RunStrategy != RunStrategyAlways || len(vm.Spec.Tags) != 2 {
-			t.Errorf("runStrategy/tags = %v %v", vm.Spec.RunStrategy, vm.Spec.Tags)
+		if vm.Spec.RunStrategy != "" || vm.Spec.StartOnBoot == nil || !*vm.Spec.StartOnBoot || len(vm.Spec.Tags) != 2 {
+			t.Errorf("runStrategy/startOnBoot/tags = %q %v %v", vm.Spec.RunStrategy, vm.Spec.StartOnBoot, vm.Spec.Tags)
 		}
 		if vm.Status == nil || vm.Status.State != "running" || vm.Status.VMID != 100 {
 			t.Errorf("status = %+v", vm.Status)
 		}
 	})
 
-	t.Run("onboot maps back to a run strategy", func(t *testing.T) {
+	t.Run("onboot=0 exports startOnBoot false and no run strategy", func(t *testing.T) {
 		f := seededFake()
 		f.Configs[100]["onboot"] = "0"
-		obj, err := h.Get(context.Background(), f, "web-server")
+		obj, err := h.Get(context.Background(), f, "web-server", resource.ReadOptions{})
 		if err != nil {
 			t.Fatalf("Get() error = %v", err)
 		}
-		// onboot=0 is Manual, not Halted: export must never ask apply to
-		// stop a VM the user did not declare stopped.
-		if got := obj.(*VM).Spec.RunStrategy; got != RunStrategyManual {
-			t.Errorf("RunStrategy = %q, want Manual", got)
+		// Export never writes runStrategy: it must not ask apply to start
+		// or stop anything. onboot becomes an explicit startOnBoot.
+		spec := obj.(*VM).Spec
+		if spec.RunStrategy != "" {
+			t.Errorf("RunStrategy = %q, want omitted", spec.RunStrategy)
+		}
+		if spec.StartOnBoot == nil || *spec.StartOnBoot {
+			t.Errorf("StartOnBoot = %v, want explicit false", spec.StartOnBoot)
 		}
 	})
 
 	t.Run("not found", func(t *testing.T) {
-		if _, err := h.Get(context.Background(), seededFake(), "ghost"); !errors.Is(err, api.ErrNotFound) {
+		if _, err := h.Get(context.Background(), seededFake(), "ghost", resource.ReadOptions{}); !errors.Is(err, api.ErrNotFound) {
 			t.Fatalf("Get(ghost) error = %v, want ErrNotFound", err)
 		}
 	})
 
 	t.Run("lxc guest is not a VirtualMachine", func(t *testing.T) {
-		_, err := h.Get(context.Background(), seededFake(), "ct-1")
+		_, err := h.Get(context.Background(), seededFake(), "ct-1", resource.ReadOptions{})
 		if err == nil || !strings.Contains(err.Error(), "lxc") {
 			t.Fatalf("Get(ct-1) error = %v, want kind mismatch mentioning lxc", err)
 		}
@@ -211,7 +217,7 @@ func TestHandlerDescribe(t *testing.T) {
 		t.Fatalf("Describe() error = %v", err)
 	}
 	out := sb.String()
-	for _, want := range []string{"web-server", "100", "pve1", "running", "scsi0", "vmbr0", "admin", "prod"} {
+	for _, want := range []string{"web-server", "100", "pve1", "running", "scsi0", "vmbr0", "admin", "prod", "StartOnBoot:", "true"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("Describe() missing %q:\n%s", want, out)
 		}

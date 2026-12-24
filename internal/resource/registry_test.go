@@ -20,10 +20,12 @@ type stubHandler struct {
 func (s stubHandler) GVK() runtime.GVK              { return s.gvk }
 func (s stubHandler) Aliases() []string             { return s.aliases }
 func (s stubHandler) Columns(bool) []printer.Column { return nil }
-func (s stubHandler) Get(context.Context, api.Client, string) (printer.Object, error) {
+func (s stubHandler) Get(context.Context, api.Client, string, ReadOptions) (printer.Object, error) {
 	return nil, nil
 }
-func (s stubHandler) List(context.Context, api.Client) ([]printer.Object, error) { return nil, nil }
+func (s stubHandler) List(context.Context, api.Client, ReadOptions) ([]printer.Object, error) {
+	return nil, nil
+}
 func (s stubHandler) Describe(context.Context, api.Client, string, io.Writer) error {
 	return nil
 }
@@ -166,5 +168,18 @@ func TestRegistryKinds(t *testing.T) {
 	kinds := r.Kinds()
 	if len(kinds) != 2 || kinds[0] != "Container" || kinds[1] != "VirtualMachine" {
 		t.Errorf("Kinds() = %v, want sorted [Container VirtualMachine]", kinds)
+	}
+}
+
+func TestRegistryKindTable(t *testing.T) {
+	r := NewRegistry()
+	r.Register(vmStub())
+	r.Register(stubHandler{gvk: runtime.GVK{Group: "pve.io", Version: "v1alpha1", Kind: "Container"}, aliases: []string{"lxc", "ct"}})
+
+	want := "  KIND            NAMES\n" +
+		"  Container       lxc, ct\n" +
+		"  VirtualMachine  vm, vms, virtualmachine, virtualmachines\n"
+	if got := r.KindTable(); got != want {
+		t.Errorf("KindTable() =\n%s\nwant\n%s", got, want)
 	}
 }

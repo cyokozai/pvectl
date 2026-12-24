@@ -15,6 +15,32 @@ import (
 	"github.com/cyokozai/pvectl/internal/runtime"
 )
 
+// ReadOptions tune Get and List.
+type ReadOptions struct {
+	// Detail asks for what the cluster list does not carry: each
+	// guest's config and its network as seen from inside (guest agent,
+	// or /interfaces for a container). It costs up to two calls per
+	// guest, made in parallel, so the commands set it only for the
+	// outputs that show the result: -o wide, yaml and json (ADR-009 §4).
+	Detail bool
+	// RequireConfig is set by the outputs that print spec (yaml, json),
+	// which apply reads back. A guest whose config cannot be read then
+	// fails the call instead of falling back to a spec built from the
+	// cluster list, which would be wrong (maxcpu as cores, no disks or
+	// NICs) and would change the guest if applied. The tables leave it
+	// off: they show the reason in the row and go on.
+	RequireConfig bool
+	// Concurrency bounds the parallel per-guest reads. Zero means
+	// DefaultConcurrency.
+	Concurrency int
+	// Table is set by the table outputs (the default and -o wide). A
+	// handler may then show a part of the cluster it could not read as a
+	// row that names the reason (a node whose storages were refused);
+	// -o name, yaml and json have no place for such a row and fail
+	// instead.
+	Table bool
+}
+
 // DryRunMode selects how much of an apply actually happens.
 type DryRunMode string
 
@@ -68,9 +94,17 @@ type Handler interface {
 	// Columns describes the table output for this kind.
 	Columns(wide bool) []printer.Column
 
-	Get(ctx context.Context, c api.Client, name string) (printer.Object, error)
-	List(ctx context.Context, c api.Client) ([]printer.Object, error)
+	Get(ctx context.Context, c api.Client, name string, opts ReadOptions) (printer.Object, error)
+	List(ctx context.Context, c api.Client, opts ReadOptions) ([]printer.Object, error)
 	Describe(ctx context.Context, c api.Client, name string, w io.Writer) error
+}
+
+// MultiGetter is implemented by kinds whose name is not unique in the
+// cluster: a storage is seen, under one name, by every node that has it.
+// "pvectl get KIND NAME" then prints every object with that name
+// instead of the one Get returns.
+type MultiGetter interface {
+	GetAll(ctx context.Context, c api.Client, name string, opts ReadOptions) ([]printer.Object, error)
 }
 
 // Applier is implemented by kinds that can be declared in a manifest,
