@@ -127,7 +127,14 @@ func decodeFile(path string) ([]*Unstructured, error) {
 		return nil, fmt.Errorf("cannot read %q: %w", path, err)
 	}
 	defer f.Close() //nolint:errcheck // read-only file
-	return Decode(f, path)
+	objs, err := Decode(f, path)
+	if err != nil {
+		return nil, err
+	}
+	for _, obj := range objs {
+		obj.Dir = filepath.Dir(path)
+	}
+	return objs, nil
 }
 
 // isEmptyDocument reports whether a decoded document node holds no content

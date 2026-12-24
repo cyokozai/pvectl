@@ -4,6 +4,7 @@
 package vm
 
 import (
+	"github.com/cyokozai/pvectl/internal/pubkeyfile"
 	"github.com/cyokozai/pvectl/internal/resource/guestnet"
 	"github.com/cyokozai/pvectl/internal/runtime"
 )
@@ -121,6 +122,13 @@ type CloudInit struct {
 	// but never diffed or updated.
 	PasswordFrom string   `yaml:"passwordFrom,omitempty" json:"passwordFrom,omitempty"`
 	SSHKeys      []string `yaml:"sshKeys,omitempty" json:"sshKeys,omitempty"`
+	// SSHKeysFrom reads the public keys from a file instead of carrying
+	// them: `sshKeysFrom: {file: ~/.ssh/id_ed25519.pub}`. A relative path
+	// is relative to the manifest; "~" is the home directory. It is
+	// read when apply or diff runs and compared with the live keys like
+	// sshKeys; `get -o yaml` still prints the keys as sshKeys. Setting
+	// both sshKeys and sshKeysFrom is an error.
+	SSHKeysFrom *pubkeyfile.Ref `yaml:"sshKeysFrom,omitempty" json:"sshKeysFrom,omitempty"`
 	// IPConfig like "ip=dhcp" or "ip=10.0.0.5/24,gw=10.0.0.1".
 	IPConfig   string `yaml:"ipConfig,omitempty" json:"ipConfig,omitempty"`
 	Nameserver string `yaml:"nameserver,omitempty" json:"nameserver,omitempty"`
@@ -131,6 +139,18 @@ type CloudInit struct {
 	// apply. Unexported so it can never be read from or written to a
 	// manifest.
 	resolvedPassword string
+	// resolvedSSHKeys holds the keys SSHKeysFrom pointed at, filled in
+	// by resolveSSHKeys. Unexported for the same reason.
+	resolvedSSHKeys []string
+}
+
+// sshKeys returns the keys to send: the declared list, or what
+// sshKeysFrom resolved to.
+func (ci *CloudInit) sshKeys() []string {
+	if len(ci.SSHKeys) > 0 {
+		return ci.SSHKeys
+	}
+	return ci.resolvedSSHKeys
 }
 
 // Status is the live state reported under a VM object. It is observed,

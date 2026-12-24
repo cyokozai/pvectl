@@ -8,6 +8,7 @@ import (
 
 	"github.com/cyokozai/pvectl/internal/api"
 	"github.com/cyokozai/pvectl/internal/diff"
+	"github.com/cyokozai/pvectl/internal/pubkeyfile"
 	"github.com/cyokozai/pvectl/internal/resource"
 	"github.com/cyokozai/pvectl/internal/runtime"
 	"github.com/cyokozai/pvectl/internal/secretref"
@@ -38,6 +39,11 @@ func (h *Handler) Apply(ctx context.Context, c api.Client, obj *runtime.Unstruct
 	if err != nil {
 		return nil, fmt.Errorf("%s: virtualmachine %q: %w", obj.Source, name, err)
 	}
+	keyWarnings, err := resolveSSHKeys(spec, obj.Dir, opts.DryRun)
+	if err != nil {
+		return nil, fmt.Errorf("%s: virtualmachine %q: %w", obj.Source, name, err)
+	}
+	warnings = append(warnings, keyWarnings...)
 
 	if opts.DryRun == resource.DryRunClient {
 		return &resource.ApplyResult{Action: resource.ActionValidated, Name: name, Warnings: warnings}, nil
@@ -75,6 +81,29 @@ func resolveSecrets(spec *Spec, dryRun resource.DryRunMode) ([]string, error) {
 			"(the reference itself is valid; a real apply needs it present)", ci.PasswordFrom, err)}, nil
 	}
 	return nil, fmt.Errorf("spec.cloudInit.passwordFrom: %w", err)
+}
+
+// resolveSSHKeys reads spec.cloudInit.sshKeysFrom into the keys
+// typedConfigParams sends and diff compares. dir is the manifest's
+// directory. Like resolveSecrets, a client-side dry-run reports an
+// unreadable file as a warning (it checks the manifest, not this
+// machine); everywhere else it is an error, since a diff or an update
+// without the keys would show or write the wrong thing.
+func resolveSSHKeys(spec *Spec, dir string, dryRun resource.DryRunMode) ([]string, error) {
+	ci := spec.CloudInit
+	if ci == nil || ci.SSHKeysFrom == nil {
+		return nil, nil
+	}
+	keys, err := pubkeyfile.Read(ci.SSHKeysFrom.File, dir)
+	if err == nil {
+		ci.resolvedSSHKeys = keys
+		return nil, nil
+	}
+	if dryRun == resource.DryRunClient && errors.Is(err, pubkeyfile.ErrUnreadable) {
+		return []string{fmt.Sprintf("spec.cloudInit.sshKeysFrom.file %q is not readable here: %v "+
+			"(the reference itself is valid; a real apply needs it present)", ci.SSHKeysFrom.File, err)}, nil
+	}
+	return nil, fmt.Errorf("spec.cloudInit.sshKeysFrom.file: %w", err)
 }
 
 func (h *Handler) applyCreate(ctx context.Context, c api.Client, name string, spec *Spec, opts resource.ApplyOptions, warnings []string) (*resource.ApplyResult, error) {
@@ -502,6 +531,9 @@ func (h *Handler) Diff(ctx context.Context, c api.Client, obj *runtime.Unstructu
 	}
 	if err := validateSpec(name, spec); err != nil {
 		return nil, fmt.Errorf("%s: %w", obj.Source, err)
+	}
+	if _, err := resolveSSHKeys(spec, obj.Dir, resource.DryRunNone); err != nil {
+		return nil, fmt.Errorf("%s: virtualmachine %q: %w", obj.Source, name, err)
 	}
 
 	desired := desiredParams(name, spec)

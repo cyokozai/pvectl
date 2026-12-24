@@ -8,6 +8,7 @@
 package lxc
 
 import (
+	"github.com/cyokozai/pvectl/internal/pubkeyfile"
 	"github.com/cyokozai/pvectl/internal/resource/guestnet"
 	"github.com/cyokozai/pvectl/internal/runtime"
 )
@@ -170,11 +171,28 @@ type Root struct {
 	// "env:VARIABLE" or "file:/path/to/file". Resolved when apply runs.
 	PasswordFrom string   `yaml:"passwordFrom,omitempty" json:"passwordFrom,omitempty"`
 	SSHKeys      []string `yaml:"sshKeys,omitempty" json:"sshKeys,omitempty"`
+	// SSHKeysFrom reads the public keys from a file instead of carrying
+	// them: `sshKeysFrom: {file: ~/.ssh/id_ed25519.pub}`. A relative path
+	// is relative to the manifest; "~" is the home directory. Resolved
+	// when a create runs. Setting both sshKeys and sshKeysFrom is an error.
+	SSHKeysFrom *pubkeyfile.Ref `yaml:"sshKeysFrom,omitempty" json:"sshKeysFrom,omitempty"`
 
 	// resolvedPassword holds what PasswordFrom pointed at, filled in by
 	// resolveRootPassword. Unexported so it can never be read from or
 	// written to a manifest.
 	resolvedPassword string
+	// resolvedSSHKeys holds the keys SSHKeysFrom pointed at, filled in
+	// by resolveRootSSHKeys.
+	resolvedSSHKeys []string
+}
+
+// sshKeys returns the keys to send: the declared list, or what
+// sshKeysFrom resolved to.
+func (r *Root) sshKeys() []string {
+	if len(r.SSHKeys) > 0 {
+		return r.SSHKeys
+	}
+	return r.resolvedSSHKeys
 }
 
 // Status is the live state reported under a LinuxContainer object.

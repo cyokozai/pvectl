@@ -66,12 +66,23 @@ func rawConflicts(name string, spec *Spec) []string {
 // cloudInit.passwordFrom produces cipassword only once resolved, and
 // validation runs before that.
 func probeSpec(spec *Spec) *Spec {
-	if spec.CloudInit == nil || spec.CloudInit.PasswordFrom == "" || spec.CloudInit.resolvedPassword != "" {
+	ci0 := spec.CloudInit
+	if ci0 == nil {
+		return spec
+	}
+	needPassword := ci0.PasswordFrom != "" && ci0.resolvedPassword == ""
+	needKeys := ci0.SSHKeysFrom != nil && len(ci0.SSHKeys) == 0 && len(ci0.resolvedSSHKeys) == 0
+	if !needPassword && !needKeys {
 		return spec
 	}
 	probe := *spec
-	ci := *spec.CloudInit
-	ci.resolvedPassword = "\x00unresolved"
+	ci := *ci0
+	if needPassword {
+		ci.resolvedPassword = "\x00unresolved"
+	}
+	if needKeys {
+		ci.resolvedSSHKeys = []string{"\x00unresolved"}
+	}
 	probe.CloudInit = &ci
 	return &probe
 }
@@ -140,8 +151,8 @@ func typedConfigParams(name string, spec *Spec) map[string]any {
 		if ci.resolvedPassword != "" {
 			params["cipassword"] = ci.resolvedPassword
 		}
-		if len(ci.SSHKeys) > 0 {
-			params["sshkeys"] = url.PathEscape(strings.Join(ci.SSHKeys, "\n"))
+		if keys := ci.sshKeys(); len(keys) > 0 {
+			params["sshkeys"] = url.PathEscape(strings.Join(keys, "\n"))
 		}
 		if ci.IPConfig != "" {
 			params["ipconfig0"] = ci.IPConfig

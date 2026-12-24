@@ -8,6 +8,7 @@ import (
 
 	"github.com/cyokozai/pvectl/internal/api"
 	"github.com/cyokozai/pvectl/internal/diff"
+	"github.com/cyokozai/pvectl/internal/pubkeyfile"
 	"github.com/cyokozai/pvectl/internal/resource"
 	"github.com/cyokozai/pvectl/internal/runtime"
 	"github.com/cyokozai/pvectl/internal/secretref"
@@ -33,7 +34,7 @@ func (h *Handler) Apply(ctx context.Context, c api.Client, obj *runtime.Unstruct
 	if opts.DryRun == resource.DryRunClient {
 		// Without the server, create and update cannot be told apart,
 		// so the create-only checks report but never fail.
-		warnings, err := clientDryRunSecrets(spec)
+		warnings, err := clientDryRunSecrets(spec, obj.Dir)
 		if err != nil {
 			return nil, fmt.Errorf("%s: linuxcontainer %q: %w", obj.Source, name, err)
 		}
@@ -51,6 +52,9 @@ func (h *Handler) Apply(ctx context.Context, c api.Client, obj *runtime.Unstruct
 		if err := resolveRootPassword(spec); err != nil {
 			return nil, fmt.Errorf("%s: linuxcontainer %q: %w", obj.Source, name, err)
 		}
+		if err := resolveRootSSHKeys(spec, obj.Dir); err != nil {
+			return nil, fmt.Errorf("%s: linuxcontainer %q: %w", obj.Source, name, err)
+		}
 		return h.applyCreate(ctx, c, name, spec, opts)
 	}
 	return h.applyUpdate(ctx, c, name, spec, ref, opts)
@@ -60,17 +64,27 @@ func (h *Handler) Apply(ctx context.Context, c api.Client, obj *runtime.Unstruct
 // this machine. A client-side dry-run checks the manifest, not the
 // machine it runs on, so an unresolvable reference is a warning there.
 // The real apply resolves it only on create (ADR-010 §5).
-func clientDryRunSecrets(spec *Spec) ([]string, error) {
+func clientDryRunSecrets(spec *Spec, dir string) ([]string, error) {
+	var warnings []string
 	err := resolveRootPassword(spec)
 	switch {
 	case err == nil:
-		return nil, nil
 	case errors.Is(err, secretref.ErrUnresolved):
-		return []string{fmt.Sprintf("spec.root.passwordFrom %q is not resolvable here: %v "+
-			"(the reference itself is valid; creating the container needs it present)", spec.Root.PasswordFrom, err)}, nil
+		warnings = append(warnings, fmt.Sprintf("spec.root.passwordFrom %q is not resolvable here: %v "+
+			"(the reference itself is valid; creating the container needs it present)", spec.Root.PasswordFrom, err))
 	default:
 		return nil, err
 	}
+	err = resolveRootSSHKeys(spec, dir)
+	switch {
+	case err == nil:
+	case errors.Is(err, pubkeyfile.ErrUnreadable):
+		warnings = append(warnings, fmt.Sprintf("spec.root.sshKeysFrom.file %q is not readable here: %v "+
+			"(the reference itself is valid; creating the container needs it present)", spec.Root.SSHKeysFrom.File, err))
+	default:
+		return nil, err
+	}
+	return warnings, nil
 }
 
 func (h *Handler) applyCreate(ctx context.Context, c api.Client, name string, spec *Spec, opts resource.ApplyOptions) (*resource.ApplyResult, error) {
