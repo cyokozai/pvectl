@@ -53,8 +53,10 @@ func newTelmateClient(ctx context.Context, node config.Node, user config.User, o
 	// one the SDK builds for itself.
 	const sdkDebug = false
 	// withoutRefusalRetry stops the SDK repeating a 401 or 403 (see
-	// noRetryTransport).
-	client, err := proxmox.NewClient(apiURL, withoutRefusalRetry(newHTTPClient(tlsConfig, log), tlsConfig), "", tlsConfig, "", int(timeout.Seconds()), sdkDebug)
+	// noRetryTransport). withTaskReadRetry repeats a task status read
+	// lost in transit (see taskReadTransport).
+	httpClient := withTaskReadRetry(withoutRefusalRetry(newHTTPClient(tlsConfig, log), tlsConfig), log)
+	client, err := proxmox.NewClient(apiURL, httpClient, "", tlsConfig, "", int(timeout.Seconds()), sdkDebug)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create API client for %s: %w", node.Server, err)
 	}
