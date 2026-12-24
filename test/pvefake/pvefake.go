@@ -514,6 +514,9 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		writeData(w, config)
 	case http.MethodPut:
 		params := formParams(r)
+		if m[2] == "qemu" && !checkSSHKeys(w, params) {
+			return
+		}
 		s.mu.Lock()
 		g, ok := s.guests[vmid]
 		if ok {
@@ -554,6 +557,9 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 	vmid, err := strconv.Atoi(fmt.Sprintf("%v", params["vmid"]))
 	if err != nil {
 		http.Error(w, "invalid vmid", http.StatusBadRequest)
+		return
+	}
+	if typ == "qemu" && !checkSSHKeys(w, params) {
 		return
 	}
 
@@ -1350,6 +1356,21 @@ func formParams(r *http.Request) map[string]any {
 		params[k] = r.PostForm.Get(k)
 	}
 	return params
+}
+
+// rxURLEncoded is the "urlencoded" format of qemu-server's sshkeys.
+var rxURLEncoded = regexp.MustCompile(`^[-%a-zA-Z0-9_.!~*'()]*$`)
+
+// checkSSHKeys refuses, as Proxmox VE does, an sshkeys value that is not
+// urlencoded. It reports whether the request may go on.
+func checkSSHKeys(w http.ResponseWriter, params map[string]any) bool {
+	v, ok := params["sshkeys"]
+	if !ok || rxURLEncoded.MatchString(fmt.Sprintf("%v", v)) {
+		return true
+	}
+	writeAPIErrorStatus(w, http.StatusBadRequest,
+		"Parameter verification failed. sshkeys: invalid format - invalid urlencoded string")
+	return false
 }
 
 // stripDescription drops trailing whitespace from the stored

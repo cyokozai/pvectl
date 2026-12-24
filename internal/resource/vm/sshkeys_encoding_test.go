@@ -29,6 +29,13 @@ const pveEncodedPlusKeys = "ssh-ed25519%20AAAA%2BFAKE%2FKEY%2BA%3D%3D%20user%2Ba
 
 const plusKeyList = "    sshKeys:\n      - \"" + plusKeyA + "\"\n      - \"" + plusKeyB + "\"\n"
 
+// pveEscape spells a key without "!*'()" the way Proxmox VE does, using
+// the standard library so the expectation does not come from the code
+// under test.
+func pveEscape(s string) string {
+	return strings.ReplaceAll(url.QueryEscape(s), "+", "%20")
+}
+
 func TestSSHKeysAreSentInPVEFormat(t *testing.T) {
 	doc := strings.Replace(newVMManifest, "  disks:", "  cloudInit:\n"+plusKeyList+"  disks:", 1)
 

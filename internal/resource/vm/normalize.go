@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"fmt"
 	"net/url"
 	"regexp"
 	"sort"
@@ -212,10 +213,27 @@ func normalizeTags(s string) string {
 	return strings.Join(tags, ";")
 }
 
-// decodeSSHKeys unescapes both %XX and + encodings so equivalent
-// encodings compare equal.
+// encodeSSHKeys renders keys in the "urlencoded" format of qemu-server's
+// sshkeys, as Proxmox VE's own encoder does: every byte but letters,
+// digits and -_.!~*'() becomes %XX. url.PathEscape is not enough, it
+// leaves "+" and others that the API rejects.
+func encodeSSHKeys(s string) string {
+	const unreserved = "-_.!~*'()"
+	var b strings.Builder
+	for _, c := range []byte(s) {
+		if 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.IndexByte(unreserved, c) >= 0 {
+			b.WriteByte(c)
+			continue
+		}
+		fmt.Fprintf(&b, "%%%02X", c)
+	}
+	return b.String()
+}
+
+// decodeSSHKeys unescapes %XX so equivalent encodings compare equal.
+// "+" is a literal: it is part of a key's base64, not an encoded space.
 func decodeSSHKeys(s string) string {
-	if decoded, err := url.QueryUnescape(strings.ReplaceAll(s, "+", "%20")); err == nil {
+	if decoded, err := url.PathUnescape(s); err == nil {
 		return decoded
 	}
 	return s

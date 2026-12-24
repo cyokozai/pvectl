@@ -14,8 +14,8 @@ import (
 // sshKeys, and a change in the file shows up as a diff.
 func TestSSHKeysFromFile(t *testing.T) {
 	const (
-		keyA = "ssh-ed25519 AAAAFAKEKEYA e2e@example.test"
-		keyB = "ssh-ed25519 AAAAFAKEKEYB e2e@example.test"
+		keyA = "ssh-ed25519 AAAA+FAKE/KEYA= e2e@example.test"
+		keyB = "ssh-ed25519 AAAA+FAKE/KEYB= e2e@example.test"
 	)
 	e := newEnv(t)
 
@@ -37,7 +37,7 @@ func TestSSHKeysFromFile(t *testing.T) {
 	if err != nil || !strings.Contains(stdout, "virtualmachine/e2e-vm created") {
 		t.Fatalf("apply(create): %v\nstdout: %s\nstderr: %s", err, stdout, stderr)
 	}
-	if g := e.server.Guest(200); g == nil || g.Config["sshkeys"] != url.PathEscape(keyA) {
+	if g := e.server.Guest(200); g == nil || g.Config["sshkeys"] != pveEscape(keyA) {
 		t.Fatalf("created guest = %+v, want sshkeys from the file", g)
 	}
 
@@ -73,7 +73,12 @@ func TestSSHKeysFromFile(t *testing.T) {
 	if err != nil || !strings.Contains(stdout, "virtualmachine/e2e-vm configured") {
 		t.Fatalf("apply(new key): %v\nstdout: %s\nstderr: %s", err, stdout, stderr)
 	}
-	if g := e.server.Guest(200); g.Config["sshkeys"] != url.PathEscape(keyB) {
+	if g := e.server.Guest(200); g.Config["sshkeys"] != pveEscape(keyB) {
 		t.Errorf("sshkeys after apply = %#v, want the new key", g.Config["sshkeys"])
 	}
+}
+
+// pveEscape spells a key without "!*'()" the way Proxmox VE stores it.
+func pveEscape(s string) string {
+	return strings.ReplaceAll(url.QueryEscape(s), "+", "%20")
 }

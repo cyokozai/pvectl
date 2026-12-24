@@ -1,7 +1,6 @@
 package vm
 
 import (
-	"net/url"
 	"strings"
 	"testing"
 )
@@ -56,7 +55,7 @@ func TestCreateParams(t *testing.T) {
 		"ide2":        "local-lvm:cloudinit",
 		"ciuser":      "admin",
 		"cipassword":  "s3cret",
-		"sshkeys":     url.PathEscape("ssh-ed25519 AAAA test@example"),
+		"sshkeys":     pveEscape("ssh-ed25519 AAAA test@example"),
 		"ipconfig0":   "ip=10.0.0.5/24,gw=10.0.0.1",
 		"nameserver":  "1.1.1.1",
 		"onboot":      1,

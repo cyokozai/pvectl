@@ -160,7 +160,7 @@ func TestNormalizeSSHKeysURLEncoding(t *testing.T) {
 	key := "ssh-ed25519 AAAA test@example"
 	desired := map[string]any{"sshkeys": url.PathEscape(key)}
 	// The server may return a different but equivalent encoding.
-	current := map[string]any{"sshkeys": url.QueryEscape(key)}
+	current := map[string]any{"sshkeys": pveEscape(key)}
 	res := diff.Compute(current, desired, NormalizeRules(desired))
 	if !res.Empty() {
 		t.Errorf("equivalent sshkeys encodings must not diff: %+v", res.Entries)
