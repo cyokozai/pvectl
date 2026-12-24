@@ -3,7 +3,6 @@ package vm
 import (
 	"bytes"
 	"context"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -56,7 +55,7 @@ func TestSSHKeysFromCreate(t *testing.T) {
 	if _, err := NewHandler().Apply(context.Background(), f, manifestIn(t, dir, doc), resource.ApplyOptions{}); err != nil {
 		t.Fatalf("Apply() error = %v", err)
 	}
-	want := url.PathEscape(fileKeyA + "\n" + fileKeyB)
+	want := pveEscape(fileKeyA + "\n" + fileKeyB)
 	if got := f.Creates[0].Params["sshkeys"]; got != want {
 		t.Errorf("sshkeys = %#v, want both keys from the file (comments and blank lines skipped)", got)
 	}
@@ -137,7 +136,7 @@ func TestSSHKeysFromDiffAndUpdate(t *testing.T) {
 		if res.Action != resource.ActionConfigured || len(f.Updates) != 1 {
 			t.Fatalf("Action = %v, Updates = %+v", res.Action, f.Updates)
 		}
-		if got := f.Updates[0].Params["sshkeys"]; got != url.PathEscape(fileKeyB) {
+		if got := f.Updates[0].Params["sshkeys"]; got != pveEscape(fileKeyB) {
 			t.Errorf("sshkeys = %#v, want the file's key", got)
 		}
 	})

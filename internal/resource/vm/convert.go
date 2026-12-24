@@ -2,7 +2,6 @@ package vm
 
 import (
 	"fmt"
-	"net/url"
 	"sort"
 	"strings"
 )
@@ -152,7 +151,7 @@ func typedConfigParams(name string, spec *Spec) map[string]any {
 			params["cipassword"] = ci.resolvedPassword
 		}
 		if keys := ci.sshKeys(); len(keys) > 0 {
-			params["sshkeys"] = url.PathEscape(strings.Join(keys, "\n"))
+			params["sshkeys"] = encodeSSHKeys(strings.Join(keys, "\n"))
 		}
 		if ci.IPConfig != "" {
 			params["ipconfig0"] = ci.IPConfig

@@ -3,7 +3,6 @@ package vm
 import (
 	"context"
 	"errors"
-	"net/url"
 	"strings"
 	"testing"
 
@@ -29,7 +28,7 @@ func liveConfig() map[string]any {
 		"ide2":        "local-lvm:vm-100-cloudinit,media=cdrom",
 		"ciuser":      "admin",
 		"cipassword":  "**********",
-		"sshkeys":     url.QueryEscape("ssh-ed25519 AAAA test@example"),
+		"sshkeys":     pveEscape("ssh-ed25519 AAAA test@example"),
 		"ipconfig0":   "ip=10.0.0.5/24,gw=10.0.0.1",
 		"nameserver":  "1.1.1.1",
 		"onboot":      "1",
