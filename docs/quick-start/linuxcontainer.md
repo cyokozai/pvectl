@@ -71,7 +71,7 @@ pvectl apply -f ct.yaml
 | `networks[]` | `name` (`net0`, …), `bridge`, and optionally `interface`, `ip`, `gw`, `tag`, `hwaddr` |
 | `nameserver` | |
 | `features` | `nesting`, `keyctl`, `fuse`, `mknod`. Only the flags written are managed |
-| `root` | `passwordFrom`, `sshKeys`. Create-only and write-only (see below) |
+| `root` | `passwordFrom`, `sshKeys` or `sshKeysFrom`. Create-only and write-only (see below) |
 | `runStrategy` | `Manual` (default), `Always`, `Halted`, as for a VM. Power only; never touches `onboot` |
 | `startOnBoot` | `true` / `false` sets `onboot`; omitted leaves it unmanaged, as for a VM |
 | `tags` | |
@@ -149,6 +149,10 @@ root:
   passwordFrom: env:CT_ROOT_PASSWORD   # or file:/path/to/file
   sshKeys:
     - ssh-ed25519 AAAA... admin@example.test
+  # or read the keys from a file instead (not both). A relative path is
+  # relative to the manifest; ~ is the home directory.
+  # sshKeysFrom:
+  #   file: id_ed25519.pub
 ```
 
 Proxmox accepts the root password and SSH keys only at creation and does not
@@ -171,7 +175,8 @@ Both the named and the unnamed form round-trip: applying the output reports
 `yaml` and `json` additionally read each container's config, and the
 addresses of each running one from `GET /nodes/{node}/lxc/{vmid}/interfaces`
 (no agent needed), in parallel. The wide table adds the same columns as for a
-VM except `MODEL` (a container NIC is always veth), and the yaml carries them
+VM except `MODEL` (a container NIC is always veth), including `TEMPLATE`
+(`true` for a container converted to a template), and the yaml carries them
 under `status`, which apply ignores (see [README.md](README.md#what-get-reads-per-output-format)).
 
 ## exec and migrate

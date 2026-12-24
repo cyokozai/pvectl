@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/cyokozai/pvectl/internal/pubkeyfile"
 	"github.com/cyokozai/pvectl/internal/secretref"
 )
 
@@ -56,6 +57,14 @@ func validateSpec(name string, spec *Spec) error {
 	if spec.Root != nil && spec.Root.PasswordFrom != "" {
 		if err := secretref.Validate(spec.Root.PasswordFrom); err != nil {
 			errs = append(errs, "spec.root.passwordFrom "+err.Error())
+		}
+	}
+	if spec.Root != nil && spec.Root.SSHKeysFrom != nil {
+		if len(spec.Root.SSHKeys) > 0 {
+			errs = append(errs, "spec.root.sshKeys and spec.root.sshKeysFrom are both set; use one")
+		}
+		if err := pubkeyfile.Validate(spec.Root.SSHKeysFrom.File); err != nil {
+			errs = append(errs, "spec.root.sshKeysFrom.file "+err.Error())
 		}
 	}
 

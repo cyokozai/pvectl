@@ -62,7 +62,7 @@ func TestGetVMWideOutput(t *testing.T) {
 	t.Logf("get vm -o wide (%d columns wide):\n%s", widest(stdout), stdout)
 
 	header := strings.Fields(strings.SplitN(stdout, "\n", 2)[0])
-	want := "NAME VMID NODE STATUS vCPUS MEMORY UPTIME CPU% MEM-USED DISK NETIN NETOUT HA LOCK POOL IP MODEL MAC BRIDGE VLAN FW TAGS"
+	want := "NAME VMID NODE STATUS vCPUS MEMORY UPTIME CPU% MEM-USED DISK NETIN NETOUT HA LOCK POOL TEMPLATE IP MODEL MAC BRIDGE VLAN FW TAGS"
 	if got := strings.Join(header, " "); got != want {
 		t.Fatalf("header = %s", got)
 	}
@@ -74,8 +74,8 @@ func TestGetVMWideOutput(t *testing.T) {
 			"MAC": "BC:24:11:00:00:01,BC:24:11:00:00:02", "BRIDGE": "vmbr0,vmbr1", "VLAN": "30,-", "FW": "on,off",
 		},
 		"noagent":         {"IP": "<no agent>", "LOCK": "backup", "FW": "off"},
-		"off":             {"IP": "<stopped>", "POOL": "lab", "CPU%": "-"},
-		"template-ubuntu": {"IP": "<stopped>", "MODEL": "-"},
+		"off":             {"IP": "<stopped>", "POOL": "lab", "CPU%": "-", "TEMPLATE": "-"},
+		"template-ubuntu": {"IP": "<stopped>", "MODEL": "-", "TEMPLATE": "true"},
 	}
 	for name, cells := range checks {
 		for col, v := range cells {

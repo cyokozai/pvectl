@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/cyokozai/pvectl/internal/pubkeyfile"
 	"github.com/cyokozai/pvectl/internal/secretref"
 )
 
@@ -111,6 +112,14 @@ func specErrors(name string, spec *Spec) []string {
 		if ci.PasswordFrom != "" {
 			if err := secretref.Validate(ci.PasswordFrom); err != nil {
 				errs = append(errs, "spec.cloudInit.passwordFrom "+err.Error())
+			}
+		}
+		if ci.SSHKeysFrom != nil {
+			if len(ci.SSHKeys) > 0 {
+				errs = append(errs, "spec.cloudInit.sshKeys and spec.cloudInit.sshKeysFrom are both set; use one")
+			}
+			if err := pubkeyfile.Validate(ci.SSHKeysFrom.File); err != nil {
+				errs = append(errs, "spec.cloudInit.sshKeysFrom.file "+err.Error())
 			}
 		}
 	}

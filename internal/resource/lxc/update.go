@@ -170,7 +170,7 @@ func checkCreateOnly(name string, spec *Spec, summary *api.GuestSummary) error {
 // only a warning so a manifest kept as it was at create time can be
 // applied again and again (ADR-010 §5).
 func updateWarnings(name string, spec *Spec) []string {
-	if spec.Root == nil || (spec.Root.PasswordFrom == "" && len(spec.Root.SSHKeys) == 0) {
+	if spec.Root == nil || (spec.Root.PasswordFrom == "" && len(spec.Root.SSHKeys) == 0 && spec.Root.SSHKeysFrom == nil) {
 		return nil
 	}
 	fields := []string{}
@@ -179,6 +179,9 @@ func updateWarnings(name string, spec *Spec) []string {
 	}
 	if len(spec.Root.SSHKeys) > 0 {
 		fields = append(fields, "sshKeys")
+	}
+	if spec.Root.SSHKeysFrom != nil {
+		fields = append(fields, "sshKeysFrom")
 	}
 	return []string{fmt.Sprintf("linuxcontainer %q already exists; spec.root (%s) is applied only at create and was not changed",
 		name, strings.Join(fields, ", "))}

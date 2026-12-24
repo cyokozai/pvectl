@@ -72,7 +72,7 @@ pvectl apply -f ct.yaml
 | `networks[]` | `name`（`net0` …）、`bridge`。任意で `interface`、`ip`、`gw`、`tag`、`hwaddr` |
 | `nameserver` | |
 | `features` | `nesting`、`keyctl`、`fuse`、`mknod`。書いたフラグだけを管理する |
-| `root` | `passwordFrom`、`sshKeys`。作成時だけ送り、読み出さない（後述） |
+| `root` | `passwordFrom`、`sshKeys` または `sshKeysFrom`。作成時だけ送り、読み出さない（後述） |
 | `runStrategy` | VM と同じく `Manual`（既定）・`Always`・`Halted`。電源だけを扱い、`onboot` には触らない |
 | `startOnBoot` | VM と同じく `true` / `false` で `onboot` を決める。省略すると管理しない |
 | `tags` | |
@@ -143,6 +143,10 @@ root:
   passwordFrom: env:CT_ROOT_PASSWORD   # または file:/path/to/file
   sshKeys:
     - ssh-ed25519 AAAA... admin@example.test
+  # 鍵をファイルから読ませることもできる（sshKeys とは併記しない）。
+  # 相対パスの基準はマニフェストの場所。~ はホームディレクトリ
+  # sshKeysFrom:
+  #   file: id_ed25519.pub
 ```
 
 Proxmox は root のパスワードと SSH 鍵を作成時にしか受け付けず、config にも残さない。
@@ -163,7 +167,7 @@ pvectl apply -f web-01.yaml      # unchanged
 既定の表はクラスタのリソース一覧を 1 回読むだけである。`-o wide`、`yaml`、`json` は、
 加えて各コンテナの config と、動いているコンテナのアドレスを
 `GET /nodes/{node}/lxc/{vmid}/interfaces`（エージェント不要）から並列に読む。
-wide の表には VM と同じ列が `MODEL` を除いて加わり（コンテナの NIC は常に veth）、
+wide の表には VM と同じ列が `MODEL` を除いて加わり（コンテナの NIC は常に veth。テンプレートに変換したコンテナは `TEMPLATE` 列が `true`）、
 yaml は同じ値を `status` の下に出す。apply は `status` を無視する
 （[README.jp.md](README.jp.md#get-が出力の形式ごとに読むもの) を参照）。
 

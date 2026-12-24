@@ -146,6 +146,32 @@ func TestDecodeFiles(t *testing.T) {
 		}
 	})
 
+	t.Run("Dir is the manifest's directory, empty for stdin", func(t *testing.T) {
+		dir := t.TempDir()
+		sub := filepath.Join(dir, "sub")
+		if err := os.Mkdir(sub, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		file := writeFile(t, sub, "a.yaml", vmManifest)
+		for _, arg := range []string{file, sub} {
+			objs, err := DecodeFiles([]string{arg})
+			if err != nil {
+				t.Fatalf("DecodeFiles(%q) error = %v", arg, err)
+			}
+			if len(objs) != 1 || objs[0].Dir != sub {
+				t.Errorf("DecodeFiles(%q): Dir = %+v, want %q", arg, objs, sub)
+			}
+		}
+
+		old := stdin
+		stdin = strings.NewReader(vmManifest)
+		defer func() { stdin = old }()
+		objs, err := DecodeFiles([]string{"-"})
+		if err != nil || len(objs) != 1 || objs[0].Dir != "" {
+			t.Errorf("DecodeFiles(-) = %+v, %v; want Dir empty", objs, err)
+		}
+	})
+
 	t.Run("stdin via dash", func(t *testing.T) {
 		old := stdin
 		stdin = strings.NewReader(vmManifest)
