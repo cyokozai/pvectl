@@ -479,6 +479,38 @@ func TestConfigInitExistingFileChecks(t *testing.T) {
 		e.assertUnchanged(t, want)
 	})
 
+	// #148: such a file is the same as no file, and its comments stay.
+	for name, original := range map[string]string{
+		"empty":                 "",
+		"blank lines":           "\n\n",
+		"comments":              "# my clusters\n# at home\n",
+		"comments and a marker": "# my clusters\n---\n",
+	} {
+		t.Run("a file without settings ("+name+") gets the new config", func(t *testing.T) {
+			e := newInitEnv(t)
+			e.writeExisting(t, original)
+			err := e.run(t, "", false, "--server", "https://lab.example.com:8006", "--token", initTestToken, "--name", "lab")
+			if err != nil {
+				t.Fatalf("init: %v", err)
+			}
+			cfg := e.load(t)
+			if err := cfg.Validate(); err != nil {
+				t.Errorf("saved config: %v", err)
+			}
+			if cfg.CurrentContext != "lab" {
+				t.Errorf("CurrentContext = %q, want lab", cfg.CurrentContext)
+			}
+			data, err := os.ReadFile(e.configPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if comments := strings.TrimSpace(original); !strings.HasPrefix(string(data), comments) {
+				t.Errorf("comments were lost")
+			}
+			assertMode(t, e.configPath, 0600)
+		})
+	}
+
 	t.Run("an open default directory is warned about and left alone", func(t *testing.T) {
 		e := newInitEnv(t)
 		home := t.TempDir()
