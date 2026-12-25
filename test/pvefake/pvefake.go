@@ -1004,6 +1004,10 @@ type Node struct {
 	Mem    uint64 // bytes
 	MaxMem uint64 // bytes
 	Uptime int64  // seconds
+	// LoadDenied leaves the load out of GET /nodes, so the row carries
+	// only the name and status, as Proxmox VE does for a token without
+	// Sys.Audit on the node (#142).
+	LoadDenied bool
 	// Bridges is what GET /nodes/{node}/network?type=any_bridge answers.
 	Bridges []Bridge
 	// NetworkDenied answers that read with HTTP 403, as Proxmox VE does
@@ -1070,7 +1074,7 @@ func (s *Server) handleNodes(w http.ResponseWriter) {
 	list := make([]any, 0, len(s.nodes))
 	for _, n := range s.nodes {
 		row := map[string]any{"node": n.Name, "status": n.Status, "type": "node", "id": "node/" + n.Name}
-		if n.Status == "online" {
+		if n.Status == "online" && !n.LoadDenied {
 			row["cpu"] = n.CPU
 			row["maxcpu"] = float64(n.MaxCPU)
 			row["mem"] = float64(n.Mem)
