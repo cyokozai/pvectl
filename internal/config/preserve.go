@@ -1,7 +1,6 @@
 package config
 
 import (
-	"bufio"
 	"bytes"
 	"errors"
 	"fmt"
@@ -38,12 +37,30 @@ var knownKeys = keySet{
 // A sequence takes the key set of its items.
 type keySet map[string]keySet
 
-// render serializes cfg. When old is an existing config document, cfg
-// is merged into it so that comments, unknown keys, key order and the
-// indentation width survive; otherwise cfg is marshalled afresh. It fails
-// rather than return a document that does not read back as cfg, or one
-// that changes what an alias in old stands for.
+// render serializes cfg into the file whose content is old. It fails
+// rather than return a document that does not read back as cfg.
 func render(cfg *Config, old []byte) ([]byte, error) {
+	data, err := merge(cfg, old)
+	if err != nil {
+		return nil, err
+	}
+	saved, err := parse(data)
+	if err != nil {
+		return nil, fmt.Errorf("the result would not be readable: %w", err)
+	}
+	if where := difference(cfg, saved); where != "" {
+		return nil, fmt.Errorf("%s would not read back as saved; "+
+			"if it uses a YAML merge key (<<) or a duplicate name, "+
+			"write its values out by hand and try again", where)
+	}
+	return data, nil
+}
+
+// merge writes cfg into old. When old is an existing config document,
+// its comments, unknown keys, key order and indentation width survive;
+// when it holds only comments, cfg goes below them. It fails when old
+// is neither, or when an alias in old would change what it stands for.
+func merge(cfg *Config, old []byte) ([]byte, error) {
 	var fresh yaml.Node
 	if err := fresh.Encode(cfg); err != nil {
 		return nil, err
@@ -66,7 +83,8 @@ func render(cfg *Config, old []byte) ([]byte, error) {
 		return nil, err
 	}
 	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
-		return yaml.Marshal(cfg) // an empty document
+		return nil, errors.New("the existing file is not empty, but its first YAML document holds no settings; " +
+			"remove the extra --- lines and any other text that is not a comment, and try again")
 	}
 	targets := map[*yaml.Node]string{}
 	walk(&doc, func(n *yaml.Node) {
@@ -91,30 +109,48 @@ func render(cfg *Config, old []byte) ([]byte, error) {
 	if err := enc.Close(); err != nil {
 		return nil, fmt.Errorf("failed to serialize config: %w", err)
 	}
-	saved, err := parse(buf.Bytes())
-	if err != nil {
-		return nil, fmt.Errorf("the result would not be readable: %w", err)
-	}
-	if where := difference(cfg, saved); where != "" {
-		return nil, fmt.Errorf("%s would not read back as saved; "+
-			"if it uses a YAML merge key (<<) or a duplicate name, "+
-			"write its values out by hand and try again", where)
-	}
 	return buf.Bytes(), nil
 }
 
-// parse reads a config document. Only syntax errors are passed on: the
-// others may quote a value from the file, which may be a secret.
+// parse reads a config document. The file holds credentials, so its
+// errors never quote it.
 func parse(data []byte) (*Config, error) {
 	var cfg Config
-	err := yaml.Unmarshal(data, &cfg)
-	if err == nil {
-		return &cfg, nil
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		return nil, withoutValues(err)
 	}
-	if msg := err.Error(); strings.HasPrefix(msg, "yaml: line ") || strings.HasPrefix(msg, "yaml: unknown anchor ") {
-		return nil, err
+	return &cfg, nil
+}
+
+// withoutValues describes a yaml.v3 error by its kind and line. Of the
+// library's messages only syntax errors ("yaml: line N: ...") are passed
+// on, as they are fixed texts; the others may quote a value, a key or an
+// anchor name.
+func withoutValues(err error) error {
+	var typeErr *yaml.TypeError
+	if errors.As(err, &typeErr) {
+		var problems []string
+		for _, e := range typeErr.Errors {
+			problem := "a value has the wrong type"
+			if _, detail, _ := strings.Cut(e, ": "); strings.HasPrefix(detail, "mapping key ") {
+				problem = "a key is written twice"
+			}
+			var line int
+			if _, scanErr := fmt.Sscanf(e, "line %d:", &line); scanErr == nil {
+				problem = fmt.Sprintf("line %d: %s", line, problem)
+			}
+			problems = append(problems, problem)
+		}
+		return errors.New(strings.Join(problems, "; "))
 	}
-	return nil, errors.New("a key is duplicated or has a value of the wrong type")
+	switch msg := err.Error(); {
+	case strings.HasPrefix(msg, "yaml: line "):
+		return errors.New(msg)
+	case strings.HasPrefix(msg, "yaml: unknown anchor "):
+		return errors.New("a value that starts with * is read as a YAML alias, and its anchor is not defined; " +
+			"if it is plain text, put it in quotes")
+	}
+	return errors.New("the file is not valid YAML, or a value does not fit its YAML tag (!!...)")
 }
 
 // difference names the first place where got does not say what want
@@ -162,8 +198,8 @@ func checkAliases(doc *yaml.Node, targets map[*yaml.Node]string) error {
 	var err error
 	walk(doc, func(n *yaml.Node) {
 		if err == nil && n.Kind == yaml.AliasNode && (!present[n.Alias] || text(n.Alias) != targets[n]) {
-			err = fmt.Errorf("line %d uses the alias *%s, whose value this save would change or remove; "+
-				"replace the alias with the value itself and try again", n.Line, n.Value)
+			err = fmt.Errorf("line %d uses a YAML alias (*name), whose value this save would change or remove; "+
+				"replace the alias with the value itself and try again", n.Line)
 		}
 	})
 	return err
@@ -364,16 +400,27 @@ func isZeroScalar(n *yaml.Node) bool {
 }
 
 // onlyComments reports whether data holds nothing but blank lines,
-// comments and document markers.
+// comments and at most one document marker: a config written below them
+// is then in the first document, the one pvectl reads.
 func onlyComments(data []byte) bool {
-	sc := bufio.NewScanner(bytes.NewReader(data))
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line != "" && line != "---" && !strings.HasPrefix(line, "#") {
+	markers := 0
+	for _, line := range splitLines(data) {
+		line = strings.TrimSpace(line)
+		if line == "---" {
+			markers++
+		} else if line != "" && !strings.HasPrefix(line, "#") {
 			return false
 		}
 	}
-	return true
+	return markers <= 1
+}
+
+// splitLines splits data at every line break yaml.v3 knows, blank lines
+// left out.
+func splitLines(data []byte) []string {
+	return strings.FieldsFunc(string(data), func(r rune) bool {
+		return strings.ContainsRune("\n\r\u0085\u2028\u2029", r)
+	})
 }
 
 func keepComments(to, from *yaml.Node) {
@@ -386,9 +433,7 @@ func keepComments(to, from *yaml.Node) {
 // its sequences indented.
 func detectIndent(data []byte) int {
 	indent := 0
-	sc := bufio.NewScanner(bytes.NewReader(data))
-	for sc.Scan() {
-		line := sc.Text()
+	for _, line := range splitLines(data) {
 		trimmed := strings.TrimLeft(line, " ")
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue

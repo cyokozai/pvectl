@@ -228,3 +228,84 @@ func TestSaveKeepsCommentsAboveDocumentMarker(t *testing.T) {
 		t.Errorf("CurrentContext = %q, want x", got.CurrentContext)
 	}
 }
+
+const plainConfig = `apiVersion: v1
+kind: Config
+users:
+  - name: u
+    user:
+      token: root@pam!x=OLD
+nodes:
+  - name: n
+    node:
+      server: https://n:8006
+contexts:
+  - name: a
+    context:
+      user: u
+      node: n
+  - name: b
+    context:
+      user: u
+      node: n
+current-context: a
+`
+
+// A config below an unusual comment is still a config: the save edits
+// it and does not add a second one (#146).
+func TestSaveEditsConfigBelowUnusualComment(t *testing.T) {
+	long := "# " + strings.Repeat("x", 70*1024) + "\n"
+	for name, tt := range map[string]struct{ file, want string }{
+		"a comment line over 64KB": {
+			file: long + plainConfig,
+			want: long + strings.Replace(plainConfig, "current-context: a", "current-context: b", 1),
+		},
+		"CR line endings": {
+			file: strings.ReplaceAll("# mine\n"+plainConfig, "\n", "\r"),
+			want: "# mine\n" + strings.Replace(plainConfig, "current-context: a", "current-context: b", 1),
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := writeTempConfig(t, tt.file)
+			cfg := loadConfig(t, path)
+			cfg.CurrentContext = "b"
+			if err := Save(cfg, path); err != nil {
+				t.Fatalf("Save() error = %v", err)
+			}
+			if got := readFile(t, path); got != tt.want {
+				t.Errorf("saved file (%d bytes) is not the original (%d bytes) with current-context: b", len(got), len(tt.want))
+			}
+			if got := loadConfig(t, path); got.CurrentContext != "b" {
+				t.Errorf("CurrentContext = %q, want b", got.CurrentContext)
+			}
+		})
+	}
+}
+
+// pvectl reads the first document only. A config written below an empty
+// first document would not be read, and replacing the file would lose
+// the rest of it (#146).
+func TestSaveRefusesEmptyFirstDocument(t *testing.T) {
+	for name, file := range map[string]string{
+		"markers only":         "---\n---\n",
+		"comments and markers": "# C1\n---\n# C2\n---\n",
+		"a second document":    "---\n---\nnote: hunter2\n",
+		"a null with comments": "# C1\nnull # C2\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := writeTempConfig(t, file)
+			cfg := NewConfig()
+			cfg.CurrentContext = "x"
+			assertRefused(t, cfg, path, path)
+		})
+	}
+}
+
+// An error about an alias gives its line, not the anchor's name: text
+// after a * may be an unquoted password (#147).
+func TestSaveErrorHidesAnchorName(t *testing.T) {
+	path := writeTempConfig(t, strings.Replace(plainConfig, "token: ", "token: &hunter2 ", 1)+"old: *hunter2\n")
+	cfg := loadConfig(t, path)
+	cfg.GetUser("u").User.Token = "root@pam!x=NEW"
+	assertRefused(t, cfg, path, "line 21")
+}

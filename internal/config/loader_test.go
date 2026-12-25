@@ -310,3 +310,35 @@ func TestSaveTightensExistingMode(t *testing.T) {
 		t.Errorf("mode = %o, want 600", got)
 	}
 }
+
+// The file holds credentials, so an error about it says where to look
+// and never what is written there (#147).
+func TestParseErrorsHideValues(t *testing.T) {
+	const secret = "SECRETxyz"
+	const head = "apiVersion: v1\nkind: Config\nusers:\n  - name: a\n"
+	for name, tt := range map[string]struct{ file, mention string }{
+		"unquoted value starting with *": {head + "    user:\n      token: *SECRETxyz\n", "starts with *"},
+		"text where a mapping belongs":   {head + "    user: SECRETxyz\n", "line 5"},
+		"list where text belongs":        {head + "    user:\n      token: [SECRETxyz]\n", "line 6"},
+		"duplicate key":                  {head + "SECRETxyz: 1\nSECRETxyz: 2\n", "line 6"},
+		"value that does not fit a tag":  {head + "    user:\n      token: !!int SECRETxyz\n", "tag"},
+		"unclosed quote":                 {head + "    user:\n      token: \"SECRETxyz\n", "line 6"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := writeTempConfig(t, tt.file)
+			_, loadErr := Load(path)
+			saveErr := Save(NewConfig(), path)
+			for op, err := range map[string]error{"Load": loadErr, "Save": saveErr} {
+				if err == nil {
+					t.Fatalf("%s() error = nil", op)
+				}
+				if strings.Contains(err.Error(), secret) {
+					t.Errorf("%s() error shows the value: %v", op, err)
+				}
+				if !strings.Contains(err.Error(), tt.mention) {
+					t.Errorf("%s() error does not mention %q: %v", op, tt.mention, err)
+				}
+			}
+		})
+	}
+}
