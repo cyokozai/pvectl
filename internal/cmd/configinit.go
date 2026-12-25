@@ -251,11 +251,6 @@ func runConfigInit(cmd *cobra.Command, f *cliopt.Factory, o *configInitOptions) 
 	if err != nil {
 		return err
 	}
-	if !newFile {
-		if err := warnUnkept(p, interactive, path); err != nil {
-			return err
-		}
-	}
 	warnOpenDir(out, filepath.Dir(path))
 
 	// Flags are checked first, so a bad flag fails before any question.
@@ -458,31 +453,6 @@ func loadForInit(path string) (cfg *config.Config, newFile bool, err error) {
 		return nil, false, fmt.Errorf("the existing config file %s needs fixing before init can add to it: %w", path, err)
 	}
 	return cfg, false, nil
-}
-
-// warnUnkept tells, before any question, that saving will drop the
-// file's comments and unknown keys. On a terminal it asks to go on.
-func warnUnkept(p *initPrompter, interactive bool, path string) error {
-	data, err := os.ReadFile(path) //nolint:gosec // the user's own config file
-	if err != nil {
-		return err
-	}
-	unkept, err := config.UnkeptContent(data)
-	if err != nil || !unkept {
-		return err
-	}
-	fmt.Fprintf(p.out, "Warning: Comments and unknown fields in %s will not be kept when it is saved.\n", path)
-	if !interactive {
-		return nil
-	}
-	ok, err := p.confirm("Continue?", false)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return fmt.Errorf("aborted: %s was not changed", path)
-	}
-	return nil
 }
 
 // warnOpenDir warns when pvectl's own default config directory (~/.pvectl)
