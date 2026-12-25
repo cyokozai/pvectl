@@ -38,6 +38,10 @@ type Guest struct {
 	// node's own guest list and its config have it: the first seconds
 	// after a create, before pvestatd sees it (#119).
 	Unlisted bool
+	// AlsoListedOn, when non-empty, is a second node whose own guest
+	// list has the guest too: a migration read on the source before the
+	// move and on the target after it (#152).
+	AlsoListedOn string
 	// Pool is the resource pool the guest was created into.
 	Pool   string
 	Config map[string]any
@@ -1130,7 +1134,7 @@ func (s *Server) handleNodeGuests(w http.ResponseWriter, r *http.Request) {
 	defer s.mu.Unlock()
 	list := []any{}
 	for _, g := range s.guests {
-		if g.Node != m[1] || g.Type != m[2] {
+		if (g.Node != m[1] && g.AlsoListedOn != m[1]) || g.Type != m[2] {
 			continue
 		}
 		row := map[string]any{

@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -60,6 +61,37 @@ func TestGetShowsTheStateRightAfterAnOperation(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// A guest on the move, not in the cluster list yet, can be in the guest
+// lists of both nodes. get shows it once, as the node read last in the
+// node list has it (#152).
+func TestGetShowsAGuestListedByTwoNodesOnce(t *testing.T) {
+	for _, k := range []struct{ typ, arg string }{{"qemu", "vm"}, {"lxc", "lxc"}} {
+		t.Run(k.arg, func(t *testing.T) {
+			e := newEnv(t)
+			e.server.AddNode("pve1", "online")
+			e.server.AddNode("pve2", "online")
+			e.server.AddGuest(pvefake.Guest{
+				VMID: 300, Name: "moving", Node: "pve1", AlsoListedOn: "pve2", Type: k.typ,
+				Status: "stopped", Unlisted: true,
+				Config: map[string]any{"cores": "2", "memory": "1024"},
+			})
+			stdout, stderr, err := e.run(t, "get", k.arg)
+			if err != nil {
+				t.Fatalf("get %s: %v\nstderr: %s", k.arg, err, stderr)
+			}
+			var rows []string
+			for _, line := range strings.Split(stdout, "\n") {
+				if f := strings.Fields(line); len(f) >= 3 && f[1] == "300" {
+					rows = append(rows, strings.Join(f[:3], " "))
+				}
+			}
+			if want := []string{"moving 300 pve2"}; !slices.Equal(rows, want) {
+				t.Errorf("rows of vmid 300 = %q, want %q\n%s", rows, want, stdout)
+			}
+		})
 	}
 }
 
