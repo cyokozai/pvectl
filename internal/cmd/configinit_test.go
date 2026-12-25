@@ -456,46 +456,27 @@ func TestConfigInitExistingFileChecks(t *testing.T) {
 		e.assertUnchanged(t, broken)
 	})
 
-	withComment := "# my clusters\n" + strings.TrimPrefix(testConfig, "\n")
-
-	t.Run("comments: interactive asks and can stop", func(t *testing.T) {
+	// #93: init adds its entries and keeps everything else as written.
+	t.Run("comments, unknown fields and order are kept", func(t *testing.T) {
 		e := newInitEnv(t)
-		e.writeExisting(t, withComment)
-		err := e.run(t, lines("n"), true)
-		if err == nil {
-			t.Fatal("expected an error after declining")
-		}
-		if !strings.Contains(e.screen(), "Comments and unknown fields in "+e.configPath+" will not be kept") {
-			t.Errorf("no warning:\n%s", e.screen())
-		}
-		e.assertUnchanged(t, withComment)
-	})
-
-	t.Run("unknown fields: non-interactive warns and saves", func(t *testing.T) {
-		e := newInitEnv(t)
-		e.writeExisting(t, testConfig+"preferences:\n  colors: true\n")
-		err := e.run(t, "", false, "--server", "https://lab.example.com:8006", "--token", initTestToken, "--name", "lab")
-		if err != nil {
-			t.Fatalf("init: %v", err)
-		}
-		if !strings.Contains(e.screen(), "will not be kept") {
-			t.Errorf("no warning:\n%s", e.screen())
-		}
-		if e.load(t).GetContext("lab") == nil {
-			t.Error("not saved")
-		}
-	})
-
-	t.Run("a plain file is not warned about", func(t *testing.T) {
-		e := newInitEnv(t)
-		e.writeExisting(t, testConfig)
+		original := "# my clusters\n" + strings.TrimPrefix(testConfig, "\n") + "preferences:\n  colors: true\n"
+		original = strings.Replace(original, "      server: https://prod.example.com:8006\n",
+			"      server: https://prod.example.com:8006\n      caFile: /etc/pve/ca.crt # mine\n", 1)
+		e.writeExisting(t, original)
 		err := e.run(t, "", false, "--server", "https://lab.example.com:8006", "--token", initTestToken, "--name", "lab")
 		if err != nil {
 			t.Fatalf("init: %v", err)
 		}
 		if strings.Contains(e.screen(), "will not be kept") {
-			t.Errorf("false warning:\n%s", e.screen())
+			t.Errorf("stale warning:\n%s", e.screen())
 		}
+		want := strings.Replace(original, "nodes:\n",
+			"  - name: lab\n    user:\n      token: "+initTestToken+"\nnodes:\n", 1)
+		want = strings.Replace(want, "contexts:\n",
+			"  - name: lab\n    node:\n      server: https://lab.example.com:8006\ncontexts:\n", 1)
+		want = strings.Replace(want, "current-context:",
+			"  - name: lab\n    context:\n      user: lab\n      node: lab\ncurrent-context:", 1)
+		e.assertUnchanged(t, want)
 	})
 
 	t.Run("an open default directory is warned about and left alone", func(t *testing.T) {

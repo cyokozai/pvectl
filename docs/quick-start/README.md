@@ -102,10 +102,12 @@ and an existing name needs `--overwrite`.
 
 Questions, warnings and hints go to stderr. init warns when the server uses
 `http://` (the token travels unencrypted), when the config directory is open to
-other users, when an overwritten node or user is shared with other contexts,
-and when the existing file has comments or keys pvectl does not know — those
-are not kept when the file is saved. The file is replaced atomically with mode
-0600; if it is a symlink, the link's target is replaced and the link is kept.
+other users, and when an overwritten node or user is shared with other
+contexts. Saving rewrites only the entries pvectl changes: comments, keys
+pvectl does not know, the order of keys and the indentation width stay as you
+wrote them (blank lines between entries are not kept). The file is replaced
+atomically with mode 0600; if it is a symlink, the link's target is replaced
+and the link is kept.
 
 To write the file by hand instead:
 
