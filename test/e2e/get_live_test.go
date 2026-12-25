@@ -1,0 +1,64 @@
+package e2e
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/cyokozai/pvectl/test/pvefake"
+)
+
+// Right after a create, start or stop, /cluster/resources is a few
+// seconds behind (pvestatd), while the node's own guest list already
+// has the result. get must show the result (#141).
+func TestGetShowsTheStateRightAfterAnOperation(t *testing.T) {
+	kinds := []struct{ typ, arg, nameKey string }{
+		{"qemu", "vm", "name"},
+		{"lxc", "lxc", "hostname"},
+	}
+	cases := []struct {
+		name          string
+		status        string
+		clusterStatus string
+		unlisted      bool
+	}{
+		{name: "created, no cluster row", status: "stopped", unlisted: true},
+		{name: "created, unmeasured cluster row", status: "stopped", clusterStatus: "unknown"},
+		{name: "started", status: "running", clusterStatus: "stopped"},
+		{name: "stopped", status: "stopped", clusterStatus: "running"},
+	}
+	for _, k := range kinds {
+		for _, tc := range cases {
+			for _, args := range [][]string{
+				{"get", k.arg},
+				{"get", k.arg, "fresh"},
+				{"get", k.arg, "-o", "wide"},
+			} {
+				t.Run(tc.name+"/"+strings.Join(args, " "), func(t *testing.T) {
+					e := newEnv(t)
+					e.server.AddNode("pve1", "online")
+					e.server.AddNode("pve2", "online")
+					e.server.AddGuest(pvefake.Guest{
+						VMID: 300, Name: "fresh", Node: "pve2", Type: k.typ,
+						Status: tc.status, ClusterStatus: tc.clusterStatus, Unlisted: tc.unlisted,
+						Config: map[string]any{k.nameKey: "fresh", "cores": "2", "memory": "1024"},
+					})
+					stdout, stderr, err := e.run(t, args...)
+					if err != nil {
+						t.Fatalf("%v: %v\nstderr: %s", args, err, stderr)
+					}
+					want := "fresh 300 pve2 " + tc.status + " 2 1024Mi"
+					var rows []string
+					for _, line := range strings.Split(stdout, "\n") {
+						f := strings.Fields(line)
+						if len(f) >= 6 && f[0] != "NAME" {
+							rows = append(rows, strings.Join(f[:6], " "))
+						}
+					}
+					if n := strings.Count(strings.Join(rows, "\n"), want); n != 1 {
+						t.Errorf("row %q shown %d times, want once\n%s", want, n, stdout)
+					}
+				})
+			}
+		}
+	}
+}

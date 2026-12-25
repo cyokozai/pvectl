@@ -30,7 +30,9 @@ type Guest struct {
 	// ClusterStatus, when non-empty, is what /cluster/resources reports
 	// instead of Status. It models pvestatd lagging a few seconds behind
 	// a start or stop: status/current always answers Status. Start and
-	// stop leave it alone; set it with SetClusterStatus.
+	// stop leave it alone; set it with SetClusterStatus. "unknown" is
+	// the row of a guest pvestatd has not measured yet: no name, no
+	// sizing.
 	ClusterStatus string
 	// Unlisted keeps the guest out of /cluster/resources while the
 	// node's own guest list and its config have it: the first seconds
@@ -462,6 +464,11 @@ func (s *Server) handleResources(w http.ResponseWriter, _ *http.Request) {
 		}
 		if status == "running" {
 			row["uptime"] = float64(3600)
+		}
+		if status == "unknown" {
+			for _, key := range []string{"name", "maxcpu", "maxmem", "uptime"} {
+				delete(row, key)
+			}
 		}
 		if g.Pool != "" {
 			row["pool"] = g.Pool
@@ -1122,7 +1129,16 @@ func (s *Server) handleNodeGuests(w http.ResponseWriter, r *http.Request) {
 		if g.Node != m[1] || g.Type != m[2] {
 			continue
 		}
-		row := map[string]any{"vmid": float64(g.VMID), "name": g.Name, "status": g.Status}
+		row := map[string]any{
+			"vmid": float64(g.VMID), "name": g.Name, "status": g.Status,
+			"cpus":    float64(maxCPU(g.Config)),
+			"maxmem":  float64(configInt(g.Config, "memory")) * (1 << 20),
+			"maxdisk": float64(g.Usage.MaxDisk),
+			"uptime":  float64(0),
+		}
+		if g.Status == "running" {
+			row["uptime"] = float64(1)
+		}
 		if g.Type == "lxc" {
 			row["vmid"] = fmt.Sprint(g.VMID)
 			row["type"] = "lxc"
