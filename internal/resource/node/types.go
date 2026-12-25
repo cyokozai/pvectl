@@ -39,13 +39,15 @@ type Node struct {
 // Status is what the cluster reports about the node.
 type Status struct {
 	// State is online, offline or unknown.
-	State  string  `yaml:"state" json:"state"`
-	Uptime int64   `yaml:"uptime,omitempty" json:"uptime,omitempty"`
-	CPU    float64 `yaml:"cpu,omitempty" json:"cpu,omitempty"`
+	State string `yaml:"state" json:"state"`
+	// The load fields are nil, and left out, when the cluster did not
+	// report them.
+	Uptime *int64   `yaml:"uptime,omitempty" json:"uptime,omitempty"`
+	CPU    *float64 `yaml:"cpu,omitempty" json:"cpu,omitempty"`
 	// Cores is the node's CPU count (maxcpu).
-	Cores      int    `yaml:"cores,omitempty" json:"cores,omitempty"`
-	MemoryUsed uint64 `yaml:"memoryUsedBytes,omitempty" json:"memoryUsedBytes,omitempty"`
-	MaxMem     uint64 `yaml:"maxMemBytes,omitempty" json:"maxMemBytes,omitempty"`
+	Cores      *int    `yaml:"cores,omitempty" json:"cores,omitempty"`
+	MemoryUsed *uint64 `yaml:"memoryUsedBytes,omitempty" json:"memoryUsedBytes,omitempty"`
+	MaxMem     *uint64 `yaml:"maxMemBytes,omitempty" json:"maxMemBytes,omitempty"`
 
 	// Bridges are the node's Linux and OVS bridges: the names a
 	// manifest's networks[].bridge can take.
