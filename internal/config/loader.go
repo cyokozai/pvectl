@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-
-	"gopkg.in/yaml.v3"
 )
 
 // DefaultConfigDir returns the default config directory path.
@@ -27,7 +25,8 @@ func DefaultConfigPath() (string, error) {
 }
 
 // Load reads the config from the given path.
-// If the file does not exist, returns an empty config.
+// If the file does not exist, is empty or holds only comments, returns
+// an empty config. No error quotes the file: it holds credentials.
 func Load(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -37,12 +36,15 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("failed to read config file: %w", err)
 	}
 
-	var cfg Config
-	if err := yaml.Unmarshal(data, &cfg); err != nil {
+	if onlyComments(data) {
+		return NewConfig(), nil
+	}
+	cfg, err := parse(data)
+	if err != nil {
 		return nil, fmt.Errorf("failed to parse config file: %w", err)
 	}
 
-	return &cfg, nil
+	return cfg, nil
 }
 
 // LoadDefault loads the config from the default path.

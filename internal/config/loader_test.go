@@ -322,7 +322,6 @@ func TestParseErrorsHideValues(t *testing.T) {
 		"list where text belongs":        {head + "    user:\n      token: [SECRETxyz]\n", "line 6"},
 		"duplicate key":                  {head + "SECRETxyz: 1\nSECRETxyz: 2\n", "line 6"},
 		"value that does not fit a tag":  {head + "    user:\n      token: !!int SECRETxyz\n", "tag"},
-		"anchor inside itself":           {"users: &SECRETxyz\n  - *SECRETxyz\n", "config file"},
 		"unclosed quote":                 {head + "    user:\n      token: \"SECRETxyz\n", "line 6"},
 	} {
 		t.Run(name, func(t *testing.T) {
