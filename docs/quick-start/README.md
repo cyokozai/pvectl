@@ -104,10 +104,16 @@ Questions, warnings and hints go to stderr. init warns when the server uses
 `http://` (the token travels unencrypted), when the config directory is open to
 other users, and when an overwritten node or user is shared with other
 contexts. Saving rewrites only the entries pvectl changes: comments, keys
-pvectl does not know, the order of keys and the indentation width stay as you
-wrote them (blank lines between entries are not kept). The file is replaced
-atomically with mode 0600; if it is a symlink, the link's target is replaced
-and the link is kept.
+pvectl does not know and the order of keys are kept. Layout is not kept
+exactly: blank lines between entries, document markers (`---`, `...`), `%YAML`
+lines, a byte order mark and CRLF line endings are dropped, lists may be
+indented differently, and a key that is removed takes the comment on its line
+with it. Only the first document of a file is read and kept. YAML anchors,
+aliases and merge keys (`<<`) stay in entries that do not change; an alias
+whose entry changes may be replaced by its value. When a change cannot be
+written without breaking them, pvectl stops with an error and leaves the file
+as it was. The file is replaced atomically with mode 0600; if it is a symlink,
+the link's target is replaced and the link is kept.
 
 To write the file by hand instead:
 

@@ -203,6 +203,7 @@ func TestSaveRefusesUnreadableFile(t *testing.T) {
 	for name, broken := range map[string]string{
 		"syntax error": "# precious\nusers: [\nnote: mine\n",
 		"wrong type":   "# precious\nusers: hunter2\nnote: mine\n",
+		"wrong tag":    "# precious\nusers:\n  - name: a\n    user:\n      password: !!int hunter2\n",
 		"not a map":    "# precious\nhunter2\n",
 	} {
 		t.Run(name, func(t *testing.T) {
