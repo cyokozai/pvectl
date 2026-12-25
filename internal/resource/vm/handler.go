@@ -41,7 +41,7 @@ func (h *Handler) Aliases() []string {
 }
 
 // Columns implements resource.Handler. The default columns read the
-// cluster list only. The wide ones add what the hypervisor observes
+// guest lists only. The wide ones add what the hypervisor observes
 // (usage from the same list, NICs from the config) and the addresses
 // the guest agent reports, which get reads only for -o wide (#97).
 // A VM with several NICs shows each NIC column as a comma list in netN
@@ -146,19 +146,13 @@ func onOff(b bool) string {
 }
 
 // List implements resource.Handler. Without opts.Detail it builds
-// objects from the cluster resource list alone: one API call, no
-// per-VM reads. With it, each VM's config and network are read too, in
+// objects from the cluster and node guest lists alone, with no per-VM
+// reads. With it, each VM's config and network are read too, in
 // parallel (#96), and the rows keep VMID order.
 func (h *Handler) List(ctx context.Context, c api.Client, opts resource.ReadOptions) ([]printer.Object, error) {
-	guests, err := c.ListGuests(ctx)
+	summaries, err := resource.ListLiveGuests(ctx, c, "qemu")
 	if err != nil {
 		return nil, err
-	}
-	var summaries []api.GuestSummary
-	for _, g := range guests {
-		if g.Type == "qemu" {
-			summaries = append(summaries, g)
-		}
 	}
 	sort.Slice(summaries, func(i, j int) bool { return summaries[i].VMID < summaries[j].VMID })
 
@@ -204,9 +198,10 @@ func (h *Handler) Get(ctx context.Context, c api.Client, name string, opts resou
 	if err != nil {
 		return nil, err
 	}
-	vm := newVMFromConfig(*summary, cfg)
+	live := resource.LiveGuest(ctx, c, *summary)
+	vm := newVMFromConfig(live, cfg)
 	if opts.Detail {
-		vm.readNetwork(ctx, c, *summary, cfg)
+		vm.readNetwork(ctx, c, live, cfg)
 	}
 	return vm, nil
 }

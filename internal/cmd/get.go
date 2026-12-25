@@ -39,7 +39,7 @@ func newGetCmd(f *cliopt.Factory, reg *resource.Registry) *cobra.Command {
 			}
 
 			// Only the outputs that show per-guest detail pay for it: the
-			// default table and -o name stay one API call (ADR-009 §4).
+			// default table and -o name read only the guest lists (ADR-009 §4).
 			opts := resource.ReadOptions{
 				Detail:        format == printer.FormatWide || format == printer.FormatYAML || format == printer.FormatJSON,
 				RequireConfig: format == printer.FormatYAML || format == printer.FormatJSON,

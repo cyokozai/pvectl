@@ -221,7 +221,7 @@ type Client interface {
 	// NodeGuests returns the guests of one type ("qemu" or "lxc") as
 	// the node lists them itself. Unlike ListGuests it does not wait for
 	// pvestatd, so a guest created a moment ago is already there, named
-	// (#119). Only VMID, Name, Node, Type and Status are filled. A
+	// (#119). Pool, HA state and load counters are not filled. A
 	// refused read matches ErrForbidden.
 	// (GET /nodes/{node}/qemu, GET /nodes/{node}/lxc)
 	NodeGuests(ctx context.Context, node, guestType string) ([]GuestSummary, error)

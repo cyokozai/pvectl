@@ -135,8 +135,8 @@ type Fake struct {
 	nextPID   int
 	execPolls map[int]int
 
-	// mu guards interfaceCalls: GuestInterfaces is called from several
-	// goroutines at once.
+	// mu guards interfaceCalls and NodeGuestReads: GuestInterfaces and
+	// NodeGuests are called from several goroutines at once.
 	mu             sync.Mutex
 	interfaceCalls []int
 }
@@ -587,7 +587,9 @@ func (f *Fake) Unlist(vmid int) {
 }
 
 func (f *Fake) NodeGuests(_ context.Context, node, guestType string) ([]api.GuestSummary, error) {
+	f.mu.Lock()
 	f.NodeGuestReads = append(f.NodeGuestReads, NodeGuestRead{Node: node, Type: guestType})
+	f.mu.Unlock()
 	if err := f.fail("NodeGuests"); err != nil {
 		return nil, err
 	}
@@ -598,7 +600,12 @@ func (f *Fake) NodeGuests(_ context.Context, node, guestType string) ([]api.Gues
 	for _, list := range [][]api.GuestSummary{f.GuestList, f.Unlisted} {
 		for _, g := range list {
 			if g.Node == node && g.Type == guestType {
-				out = append(out, api.GuestSummary{VMID: g.VMID, Name: g.Name, Node: g.Node, Type: g.Type, Status: g.Status})
+				status := g.Status
+				if live, ok := f.LiveStatus[g.VMID]; ok {
+					status = live
+				}
+				out = append(out, api.GuestSummary{VMID: g.VMID, Name: g.Name, Node: g.Node, Type: g.Type, Status: status,
+					MaxCPU: g.MaxCPU, MaxMem: g.MaxMem, MaxDisk: g.MaxDisk, Uptime: g.Uptime})
 			}
 		}
 	}
