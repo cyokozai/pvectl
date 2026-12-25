@@ -43,7 +43,7 @@ func (h *Handler) Aliases() []string {
 }
 
 // Columns implements resource.Handler. The default columns read the
-// cluster list only; the wide ones add the observed usage from the same
+// guest lists only; the wide ones add the observed usage from the same
 // list, the NICs from the config, and the addresses read from the
 // running container (#97). Several NICs show as comma lists in netN
 // order; status in -o yaml carries the same values unabridged.
@@ -146,20 +146,14 @@ func onOff(b bool) string {
 }
 
 // List implements resource.Handler. Without opts.Detail the objects
-// are built from the cluster resource list alone (one API call), which
-// is all the default table needs. With it, each container's config is
+// are built from the cluster and node guest lists alone, which is all
+// the default table needs. With it, each container's config is
 // read, and its interfaces while it runs, in parallel (#96): the yaml
 // and json forms then round-trip into apply like the named form.
 func (h *Handler) List(ctx context.Context, c api.Client, opts resource.ReadOptions) ([]printer.Object, error) {
-	guests, err := c.ListGuests(ctx)
+	summaries, err := resource.ListLiveGuests(ctx, c, "lxc")
 	if err != nil {
 		return nil, err
-	}
-	var summaries []api.GuestSummary
-	for _, g := range guests {
-		if g.Type == "lxc" {
-			summaries = append(summaries, g)
-		}
 	}
 	sort.Slice(summaries, func(i, j int) bool { return summaries[i].VMID < summaries[j].VMID })
 
@@ -205,9 +199,10 @@ func (h *Handler) Get(ctx context.Context, c api.Client, name string, opts resou
 	if err != nil {
 		return nil, err
 	}
-	ct := newLinuxContainerFromConfig(*summary, cfg)
+	live := resource.LiveGuest(ctx, c, *summary)
+	ct := newLinuxContainerFromConfig(live, cfg)
 	if opts.Detail {
-		ct.readNetwork(ctx, c, *summary, cfg)
+		ct.readNetwork(ctx, c, live, cfg)
 	}
 	return ct, nil
 }

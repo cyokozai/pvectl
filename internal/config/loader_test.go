@@ -147,32 +147,148 @@ func TestSaveFailureKeepsOriginal(t *testing.T) {
 	}
 }
 
-func TestUnkeptContent(t *testing.T) {
-	plain := "apiVersion: v1\nkind: Config\nusers:\n  - name: a\n    user:\n      token: a@pam!x=y\n" +
-		"nodes:\n  - name: n\n    node:\n      server: https://h:8006\n      insecureSkipTLSVerify: false\n" +
-		"contexts:\n  - name: c\n    context:\n      user: a\n      node: n\ncurrent-context: c\n"
-	cases := []struct {
-		name string
-		data string
-		want bool
-	}{
-		{"plain", plain, false},
-		{"empty", "", false},
-		{"head comment", "# mine\n" + plain, true},
-		{"line comment", strings.Replace(plain, "kind: Config", "kind: Config # here", 1), true},
-		{"unknown top-level key", plain + "preferences: {}\n", true},
-		{"unknown nested key", strings.Replace(plain, "      server:", "      port: 8006\n      server:", 1), true},
+// Save rewrites only what changed (#93): comments, keys pvectl does not
+// know, key order and indentation stay as the person wrote them.
+func TestSaveKeepsCommentsUnknownKeysAndOrder(t *testing.T) {
+	const original = `# my clusters
+kind: Config
+apiVersion: v1
+contexts:
+  # the one I use most
+  - name: home
+    context:
+      node: home
+      user: home # same name on purpose
+nodes:
+  - name: home
+    node:
+      server: https://home.example.com:8006
+      port: 8006
+users:
+  - name: home
+    user:
+      username: root@pam
+      password: hunter2
+current-context: home
+preferences:
+  colors: true
+`
+	path := writeTempConfig(t, original)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			got, err := UnkeptContent([]byte(c.data))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got != c.want {
-				t.Errorf("UnkeptContent = %v, want %v", got, c.want)
-			}
-		})
+	cfg.GetUser("home").User = User{Token: "root@pam!ci=secret"}
+	cfg.Nodes = append(cfg.Nodes, NamedNode{Name: "lab", Node: Node{Server: "https://lab.example.com:8006"}})
+	cfg.Users = append(cfg.Users, NamedUser{Name: "lab", User: User{Token: "root@pam!lab=secret"}})
+	cfg.Contexts = append(cfg.Contexts, NamedContext{Name: "lab", Context: Context{User: "lab", Node: "lab"}})
+	cfg.CurrentContext = "lab"
+	if err := Save(cfg, path); err != nil {
+		t.Fatalf("Save() error = %v", err)
+	}
+
+	const want = `# my clusters
+kind: Config
+apiVersion: v1
+contexts:
+  # the one I use most
+  - name: home
+    context:
+      node: home
+      user: home # same name on purpose
+  - name: lab
+    context:
+      user: lab
+      node: lab
+nodes:
+  - name: home
+    node:
+      server: https://home.example.com:8006
+      port: 8006
+  - name: lab
+    node:
+      server: https://lab.example.com:8006
+users:
+  - name: home
+    user:
+      token: root@pam!ci=secret
+  - name: lab
+    user:
+      token: root@pam!lab=secret
+current-context: lab
+preferences:
+  colors: true
+`
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != want {
+		t.Errorf("saved file:\n%s\nwant:\n%s", data, want)
+	}
+}
+
+// Entries removed from the config are removed from the file, and a
+// known key the struct leaves out is dropped unless it says the zero
+// value anyway.
+func TestSaveRemovesDroppedEntries(t *testing.T) {
+	const original = `apiVersion: v1
+kind: Config
+users:
+  - name: a
+    user:
+      token: a@pam!x=y
+  - name: b # going away
+    user:
+      token: b@pam!x=y
+nodes:
+  - name: n
+    node:
+      server: https://h:8006
+      insecureSkipTLSVerify: false
+contexts: []
+current-context: ""
+`
+	path := writeTempConfig(t, original)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Users = cfg.Users[:1]
+	if err := Save(cfg, path); err != nil {
+		t.Fatal(err)
+	}
+	const want = `apiVersion: v1
+kind: Config
+users:
+  - name: a
+    user:
+      token: a@pam!x=y
+nodes:
+  - name: n
+    node:
+      server: https://h:8006
+      insecureSkipTLSVerify: false
+contexts: []
+current-context: ""
+`
+	data, _ := os.ReadFile(path)
+	if string(data) != want {
+		t.Errorf("saved file:\n%s\nwant:\n%s", data, want)
+	}
+}
+
+// A file holding only comments gets the config below them.
+func TestSaveKeepsCommentOnlyFile(t *testing.T) {
+	path := writeTempConfig(t, "# written by hand\n")
+	cfg := NewConfig()
+	cfg.CurrentContext = "x"
+	if err := Save(cfg, path); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(path)
+	if !strings.HasPrefix(string(data), "# written by hand\n") || !strings.Contains(string(data), "current-context: x") {
+		t.Errorf("saved file:\n%s", data)
 	}
 }
 
@@ -192,5 +308,37 @@ func TestSaveTightensExistingMode(t *testing.T) {
 	}
 	if got := st.Mode().Perm(); got != 0600 {
 		t.Errorf("mode = %o, want 600", got)
+	}
+}
+
+// The file holds credentials, so an error about it says where to look
+// and never what is written there (#147).
+func TestParseErrorsHideValues(t *testing.T) {
+	const secret = "SECRETxyz"
+	const head = "apiVersion: v1\nkind: Config\nusers:\n  - name: a\n"
+	for name, tt := range map[string]struct{ file, mention string }{
+		"unquoted value starting with *": {head + "    user:\n      token: *SECRETxyz\n", "starts with *"},
+		"text where a mapping belongs":   {head + "    user: SECRETxyz\n", "line 5"},
+		"list where text belongs":        {head + "    user:\n      token: [SECRETxyz]\n", "line 6"},
+		"duplicate key":                  {head + "SECRETxyz: 1\nSECRETxyz: 2\n", "line 6"},
+		"value that does not fit a tag":  {head + "    user:\n      token: !!int SECRETxyz\n", "tag"},
+		"unclosed quote":                 {head + "    user:\n      token: \"SECRETxyz\n", "line 6"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := writeTempConfig(t, tt.file)
+			_, loadErr := Load(path)
+			saveErr := Save(NewConfig(), path)
+			for op, err := range map[string]error{"Load": loadErr, "Save": saveErr} {
+				if err == nil {
+					t.Fatalf("%s() error = nil", op)
+				}
+				if strings.Contains(err.Error(), secret) {
+					t.Errorf("%s() error shows the value: %v", op, err)
+				}
+				if !strings.Contains(err.Error(), tt.mention) {
+					t.Errorf("%s() error does not mention %q: %v", op, tt.mention, err)
+				}
+			}
+		})
 	}
 }

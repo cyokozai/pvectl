@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -87,7 +88,8 @@ func seedWideGuests(e *env) {
 	})
 }
 
-// The default table and -o name read the cluster list and nothing else;
+// The default table and -o name read the cluster list and each online
+// node's list, never one guest at a time (#95, #141);
 // -o wide/yaml/json read each VM's config, and ask the agent only of
 // the VM that runs with an agent enabled (#96, #97, #98).
 func TestGetVMReadsPerGuestOnlyWhenAsked(t *testing.T) {
@@ -95,6 +97,9 @@ func TestGetVMReadsPerGuestOnlyWhenAsked(t *testing.T) {
 		t.Run("format "+format, func(t *testing.T) {
 			e := newEnv(t)
 			seedWideGuests(e)
+			e.server.AddNode("pve1", "online")
+			e.server.AddNode("pve2", "online")
+			e.server.AddNode("pve3", "offline")
 			args := []string{"get", "vm"}
 			if format != "" {
 				args = append(args, "-o", format)
@@ -102,8 +107,11 @@ func TestGetVMReadsPerGuestOnlyWhenAsked(t *testing.T) {
 			if _, stderr, err := e.run(t, args...); err != nil {
 				t.Fatalf("get: %v\nstderr: %s", err, stderr)
 			}
-			if reqs := e.server.Requests(); len(reqs) != 1 || reqs[0] != clusterList {
-				t.Fatalf("requests = %v, want only the cluster list", reqs)
+			got := e.server.Requests()
+			slices.Sort(got)
+			want := []string{clusterList, "GET /api2/json/nodes", "GET /api2/json/nodes/pve1/qemu", "GET /api2/json/nodes/pve2/qemu"}
+			if !slices.Equal(got, want) {
+				t.Fatalf("requests = %v, want %v", got, want)
 			}
 		})
 	}
@@ -185,8 +193,8 @@ func TestGetLxcWideReadsInterfacesOfRunningContainers(t *testing.T) {
 	if _, stderr, err := e.run(t, "get", "ct"); err != nil {
 		t.Fatalf("get: %v\nstderr: %s", err, stderr)
 	}
-	if reqs := e.server.Requests(); len(reqs) != 1 {
-		t.Fatalf("default table made %v, want only the cluster list", reqs)
+	if reqs := e.server.Requests(); len(reqs) != 2 {
+		t.Fatalf("default table made %v, want only the cluster and node lists", reqs)
 	}
 
 	e2 := newEnv(t)

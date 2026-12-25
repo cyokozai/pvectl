@@ -370,6 +370,15 @@ func asFloat(v any) float64 {
 	return f
 }
 
+// reported converts a field the response carries, and keeps one it
+// does not carry as nil rather than as the zero value.
+func reported[T any](v any, conv func(any) T) *T {
+	if v == nil {
+		return nil
+	}
+	return new(conv(v))
+}
+
 func splitTags(s string) []string {
 	if s == "" {
 		return nil
@@ -440,11 +449,11 @@ func (t *telmateClient) ListNodes(ctx context.Context) ([]NodeSummary, error) {
 		nodes = append(nodes, NodeSummary{
 			Name:   asString(row["node"]),
 			Status: asString(row["status"]),
-			CPU:    asFloat(row["cpu"]),
-			MaxCPU: asInt(row["maxcpu"]),
-			Mem:    uint64(asFloat(row["mem"])),
-			MaxMem: uint64(asFloat(row["maxmem"])),
-			Uptime: int64(asFloat(row["uptime"])),
+			CPU:    reported(row["cpu"], asFloat),
+			MaxCPU: reported(row["maxcpu"], asInt),
+			Mem:    reported(row["mem"], func(v any) uint64 { return uint64(asFloat(v)) }),
+			MaxMem: reported(row["maxmem"], func(v any) uint64 { return uint64(asFloat(v)) }),
+			Uptime: reported(row["uptime"], func(v any) int64 { return int64(asFloat(v)) }),
 		})
 	}
 	return nodes, nil
@@ -469,13 +478,19 @@ func (t *telmateClient) NodeGuests(ctx context.Context, node, guestType string) 
 		if !ok {
 			continue
 		}
-		// The lxc list reports vmid as a string; asInt reads both.
+		// Proxmox VE sends numbers it copies from the config, such as
+		// the lxc vmid, as strings; asInt reads both.
 		out = append(out, GuestSummary{
 			VMID:   asInt(row["vmid"]),
 			Name:   asString(row["name"]),
 			Node:   node,
 			Type:   guestType,
 			Status: asString(row["status"]),
+			// The cluster list calls this one maxcpu.
+			MaxCPU:  asInt(row["cpus"]),
+			MaxMem:  uint64(asInt(row["maxmem"])),
+			MaxDisk: uint64(asInt(row["maxdisk"])),
+			Uptime:  int64(asInt(row["uptime"])),
 		})
 	}
 	return out, nil

@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-
-	"gopkg.in/yaml.v3"
 )
 
 // DefaultConfigDir returns the default config directory path.
@@ -27,7 +25,8 @@ func DefaultConfigPath() (string, error) {
 }
 
 // Load reads the config from the given path.
-// If the file does not exist, returns an empty config.
+// If the file does not exist, is empty or holds only comments, returns
+// an empty config. No error quotes the file: it holds credentials.
 func Load(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -37,12 +36,15 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("failed to read config file: %w", err)
 	}
 
-	var cfg Config
-	if err := yaml.Unmarshal(data, &cfg); err != nil {
+	if onlyComments(data) {
+		return NewConfig(), nil
+	}
+	cfg, err := parse(data)
+	if err != nil {
 		return nil, fmt.Errorf("failed to parse config file: %w", err)
 	}
 
-	return &cfg, nil
+	return cfg, nil
 }
 
 // LoadDefault loads the config from the default path.
@@ -55,6 +57,12 @@ func LoadDefault() (*Config, error) {
 }
 
 // Save writes the config to the given path.
+//
+// An existing file is not regenerated from the struct: only the keys
+// pvectl knows are rewritten, so comments, keys pvectl does not know,
+// the key order and the indentation width are kept (#93). When that
+// cannot be done without the result reading back differently from cfg,
+// Save fails and the file is not touched.
 //
 // The file holds credentials, so it is written atomically with mode
 // 0600: a temporary file in the same directory is written, synced and
@@ -72,9 +80,13 @@ func Save(cfg *Config, path string) error {
 		return fmt.Errorf("failed to create config directory: %w", err)
 	}
 
-	data, err := yaml.Marshal(cfg)
+	old, err := os.ReadFile(target) //nolint:gosec // the user's own config file
+	if err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("failed to read config file: %w", err)
+	}
+	data, err := render(cfg, old)
 	if err != nil {
-		return fmt.Errorf("failed to serialize config: %w", err)
+		return fmt.Errorf("config file %s was not changed: %w", path, err)
 	}
 
 	tmp, err := os.CreateTemp(dir, "."+filepath.Base(target)+".tmp-*")

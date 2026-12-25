@@ -102,10 +102,18 @@ and an existing name needs `--overwrite`.
 
 Questions, warnings and hints go to stderr. init warns when the server uses
 `http://` (the token travels unencrypted), when the config directory is open to
-other users, when an overwritten node or user is shared with other contexts,
-and when the existing file has comments or keys pvectl does not know — those
-are not kept when the file is saved. The file is replaced atomically with mode
-0600; if it is a symlink, the link's target is replaced and the link is kept.
+other users, and when an overwritten node or user is shared with other
+contexts. Saving rewrites only the entries pvectl changes: comments, keys
+pvectl does not know and the order of keys are kept. Layout is not kept
+exactly: blank lines between entries, document markers (`---`, `...`), `%YAML`
+lines, a byte order mark and CRLF line endings are dropped, lists may be
+indented differently, and a key that is removed takes the comment on its line
+with it. Only the first document of a file is read and kept. YAML anchors,
+aliases and merge keys (`<<`) stay in entries that do not change; an alias
+whose entry changes may be replaced by its value. When a change cannot be
+written without breaking them, pvectl stops with an error and leaves the file
+as it was. The file is replaced atomically with mode 0600; if it is a symlink,
+the link's target is replaced and the link is kept.
 
 To write the file by hand instead:
 
@@ -236,8 +244,14 @@ bare 500.
 
 | Output | Reads | Calls |
 |---|---|---|
-| table (default), `-o name` | the cluster resource list | 1 |
-| `-o wide`, `-o yaml`, `-o json` | the list, then each guest's config, and the addresses of each running guest | 1 + up to 2 per guest |
+| table (default), `-o name` | the cluster resource list, the node list, and each online node's guest list | 2 + 1 per online node |
+| `-o wide`, `-o yaml`, `-o json` | the same, then each guest's config, and the addresses of each running guest | 2 + 1 per online node + up to 2 per guest |
+
+The cluster list lags a few seconds behind a create, start or stop. The nodes'
+own lists do not, so `get` takes the name, power state and sizing from them. If
+a node does not answer within 5 seconds, its guests are shown as the cluster
+list has them (`-v=2` says so). With names (`get vm web-server`), `get` reads
+only the list of each guest's node instead.
 
 The per-guest reads run in parallel, at most 8 at a time, and the rows keep
 VMID order. A VM's addresses come from the QEMU guest agent, which is asked
@@ -332,6 +346,10 @@ content read shows `<forbidden>` in `TEMPLATES` / `ISOS`. `-o wide` adds
 `-o yaml` lists the volids under `status.volumes`. `-o yaml`, `-o json`, and
 `-o name` have no place for a placeholder row, so a node that refuses the
 storage read fails them (an offline node is left out).
+
+A token without `Sys.Audit` on a node gets only its name and state. `get
+node` shows `-` for what was not returned, and `-o yaml` / `-o json` leave
+those fields out; a value of 0 is one the node reported.
 
 ## 5. Imperative verbs
 

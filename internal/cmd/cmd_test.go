@@ -349,6 +349,26 @@ func TestConfigCommands(t *testing.T) {
 		}
 	})
 
+	// #93: switching context rewrites one line and nothing else.
+	t.Run("use-context keeps comments and unknown fields", func(t *testing.T) {
+		e := newEnv(t)
+		original := "# my clusters\n" + strings.TrimPrefix(testConfig, "\n") + "preferences:\n  colors: true # mine\n"
+		if err := os.WriteFile(e.configPath, []byte(original), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.run(t, "config", "use-context", "development"); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(e.configPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := strings.Replace(original, "current-context: production", "current-context: development", 1)
+		if string(data) != want {
+			t.Errorf("saved file:\n%s\nwant:\n%s", data, want)
+		}
+	})
+
 	t.Run("view redacts secrets", func(t *testing.T) {
 		e := newEnv(t)
 		if err := e.run(t, "config", "view"); err != nil {
