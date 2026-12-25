@@ -171,7 +171,7 @@ pvectl apply -f web-01.yaml      # unchanged
 ```
 
 Both the named and the unnamed form round-trip: applying the output reports
-`unchanged`. The default table reads the cluster resource list once. `-o wide`,
+`unchanged`. The default table reads the cluster and node guest lists. `-o wide`,
 `yaml` and `json` additionally read each container's config, and the
 addresses of each running one from `GET /nodes/{node}/lxc/{vmid}/interfaces`
 (no agent needed), in parallel. The wide table adds the same columns as for a

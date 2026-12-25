@@ -236,8 +236,14 @@ bare 500.
 
 | Output | Reads | Calls |
 |---|---|---|
-| table (default), `-o name` | the cluster resource list | 1 |
-| `-o wide`, `-o yaml`, `-o json` | the list, then each guest's config, and the addresses of each running guest | 1 + up to 2 per guest |
+| table (default), `-o name` | the cluster resource list, the node list, and each online node's guest list | 2 + 1 per online node |
+| `-o wide`, `-o yaml`, `-o json` | the same, then each guest's config, and the addresses of each running guest | 2 + 1 per online node + up to 2 per guest |
+
+The cluster list lags a few seconds behind a create, start or stop. The nodes'
+own lists do not, so `get` takes the name, power state and sizing from them. If
+a node does not answer within 5 seconds, its guests are shown as the cluster
+list has them (`-v=2` says so). With names (`get vm web-server`), `get` reads
+only the list of each guest's node instead.
 
 The per-guest reads run in parallel, at most 8 at a time, and the rows keep
 VMID order. A VM's addresses come from the QEMU guest agent, which is asked

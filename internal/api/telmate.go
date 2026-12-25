@@ -469,13 +469,19 @@ func (t *telmateClient) NodeGuests(ctx context.Context, node, guestType string) 
 		if !ok {
 			continue
 		}
-		// The lxc list reports vmid as a string; asInt reads both.
+		// Proxmox VE sends numbers it copies from the config, such as
+		// the lxc vmid, as strings; asInt reads both.
 		out = append(out, GuestSummary{
 			VMID:   asInt(row["vmid"]),
 			Name:   asString(row["name"]),
 			Node:   node,
 			Type:   guestType,
 			Status: asString(row["status"]),
+			// The cluster list calls this one maxcpu.
+			MaxCPU:  asInt(row["cpus"]),
+			MaxMem:  uint64(asInt(row["maxmem"])),
+			MaxDisk: uint64(asInt(row["maxdisk"])),
+			Uptime:  int64(asInt(row["uptime"])),
 		})
 	}
 	return out, nil

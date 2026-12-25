@@ -62,3 +62,28 @@ func TestGetShowsTheStateRightAfterAnOperation(t *testing.T) {
 		}
 	}
 }
+
+// A node that refuses its guest list, or whose API does not answer,
+// must not take the table away: its guests stay as the cluster list has
+// them, and the other nodes' are still brought up to date.
+func TestGetFallsBackToTheClusterListPerNode(t *testing.T) {
+	e := newEnv(t)
+	e.server.AddNode("pve1", "online")
+	e.server.PutNode(pvefake.Node{Name: "pve2", Status: "online", GuestsDenied: true})
+	for i, node := range []string{"pve1", "pve2"} {
+		e.server.AddGuest(pvefake.Guest{
+			VMID: 300 + i, Name: "on-" + node, Node: node, Status: "stopped", ClusterStatus: "running",
+			Config: map[string]any{"name": "on-" + node, "cores": "1", "memory": "512"},
+		})
+	}
+	stdout, stderr, err := e.run(t, "get", "vm")
+	if err != nil {
+		t.Fatalf("get: %v\nstderr: %s", err, stderr)
+	}
+	got := strings.Join(strings.Fields(stdout), " ")
+	for _, want := range []string{"on-pve1 300 pve1 stopped", "on-pve2 301 pve2 running"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("stdout lacks %q:\n%s", want, stdout)
+		}
+	}
+}

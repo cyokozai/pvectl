@@ -1141,6 +1141,7 @@ func (s *Server) handleNodeGuests(w http.ResponseWriter, r *http.Request) {
 		}
 		if g.Type == "lxc" {
 			row["vmid"] = fmt.Sprint(g.VMID)
+			row["cpus"] = fmt.Sprint(maxCPU(g.Config))
 			row["type"] = "lxc"
 		}
 		list = append(list, row)
