@@ -309,3 +309,94 @@ func TestSaveErrorHidesAnchorName(t *testing.T) {
 	cfg.GetUser("u").User.Token = "root@pam!x=NEW"
 	assertRefused(t, cfg, path, "line 21")
 }
+
+// Save edits the first document and keeps everything from the marker
+// that ends it, byte for byte (#156).
+func TestSaveKeepsLaterDocuments(t *testing.T) {
+	const second = "---\n# second document: my notes\nbackup:\n    schedule: daily # at night\n\n\n    keep:   7\n"
+	files := map[string]struct{ first, rest string }{
+		"a mapping":             {plainConfig, second},
+		"four documents":        {plainConfig, second + second + "---\nlast: 1\n"},
+		"comments only":         {plainConfig, "---\n# a note\n\n# another\n"},
+		"an empty document":     {plainConfig, "---\n"},
+		"empty documents":       {plainConfig, "---\n---\n\n---\n"},
+		"comment on the marker": {plainConfig, "--- # mine\nx: 1\n"},
+		"tab after the marker":  {plainConfig, "---\t# mine\nx: 1\n"},
+		"a scalar":              {plainConfig, "--- value\n"},
+		"a block scalar":        {plainConfig, "--- |\n  text\n  ---\n"},
+		"a list":                {plainConfig, "---\n- 1\n-   two\n"},
+		"anchors":               {plainConfig, "---\na: &x {k: 1}\nb: *x\nc:\n  <<: *x\n"},
+		"an explicit end":       {plainConfig, "...\n# between\n\n" + second + "...\n"},
+		"directives":            {plainConfig, "...\n%YAML 1.1\n---\nx: 1\n"},
+		"no final line break":   {plainConfig, "---\nx: 1"},
+		"marker at end of file": {plainConfig, "---"},
+		"final blank lines":     {plainConfig, "---\nx: 1\n\n\n"},
+		"CRLF":                  {strings.ReplaceAll(plainConfig, "\n", "\r\n"), strings.ReplaceAll(second, "\n", "\r\n")},
+		"CR":                    {strings.ReplaceAll(plainConfig, "\n", "\r"), strings.ReplaceAll(second, "\n", "\r")},
+		"not valid YAML":        {plainConfig, "---\nx: \"unclosed\n"},
+		"a second config":       {plainConfig, "---\n" + plainConfig},
+		"first has a marker":    {"# mine\n--- # config\n" + plainConfig, second},
+		"first has directives":  {"%YAML 1.1\n---\n" + plainConfig, second},
+		"first has a BOM":       {"\uFEFF# mine\n---\n" + plainConfig, second},
+		"markers inside the first": {
+			plainConfig + "note: a --- b\nquoted: \"x\n  ---\n  y\"\nplain: x\n  ---\n  y\nblock: |\n  ---\n  ...\n\n  end\n----: 1\n---x: 2\n# ---\n",
+			second,
+		},
+	}
+	changes := map[string]func(*Config){
+		"use-context": func(c *Config) { c.CurrentContext = "b" },
+		"overwrite":   func(c *Config) { c.GetUser("u").User.Token = "root@pam!x=NEW" },
+		"add": func(c *Config) {
+			c.Nodes = append(c.Nodes, NamedNode{Name: "m", Node: Node{Server: "https://m:8006"}})
+		},
+		"remove": func(c *Config) { c.Contexts = c.Contexts[:1] },
+	}
+	for name, file := range files {
+		for op, change := range changes {
+			t.Run(name+"/"+op, func(t *testing.T) {
+				// The first document alone says what its edit looks like.
+				alone := writeTempConfig(t, file.first)
+				path := writeTempConfig(t, file.first+file.rest)
+				var cfg *Config
+				for _, p := range []string{alone, path} {
+					cfg = loadConfig(t, p)
+					change(cfg)
+					if err := Save(cfg, p); err != nil {
+						t.Fatalf("Save() error = %v", err)
+					}
+				}
+				if got, want := readFile(t, path), readFile(t, alone)+file.rest; got != want {
+					t.Errorf("saved file:\n%q\nwant:\n%q", got, want)
+				}
+				if where := difference(cfg, loadConfig(t, path)); where != "" {
+					t.Errorf("%s was not saved", where)
+				}
+			})
+		}
+	}
+}
+
+// When the end of the first document is not certain, the save would
+// lose text without a word, so it is refused (#156).
+func TestSaveRefusesUnclearDocumentEnd(t *testing.T) {
+	utf16 := func(s string) string {
+		out := []byte{0xFF, 0xFE}
+		for _, b := range []byte(s) {
+			out = append(out, b, 0)
+		}
+		return string(out)
+	}
+	for name, file := range map[string]string{
+		"text after a flow mapping": "{apiVersion: v1, kind: Config}\nnote: hunter2\n",
+		"text after an end marker":  plainConfig + "...\nnote: hunter2\n",
+		"directive without an end":  plainConfig + "%YAML 1.1\n---\nnote: hunter2\n",
+		"UTF-16":                    utf16(plainConfig + "---\nnote: hunter2\n"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := writeTempConfig(t, file)
+			cfg := loadConfig(t, path)
+			cfg.CurrentContext = "x"
+			assertRefused(t, cfg, path, "another file")
+		})
+	}
+}
