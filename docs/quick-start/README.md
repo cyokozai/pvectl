@@ -108,7 +108,10 @@ pvectl does not know and the order of keys are kept. Layout is not kept
 exactly: blank lines between entries, document markers (`---`, `...`), `%YAML`
 lines, a byte order mark and CRLF line endings are dropped, lists may be
 indented differently, and a key that is removed takes the comment on its line
-with it. Only the first document of a file is read and kept. YAML anchors,
+with it. pvectl reads and edits only the first YAML document of the file;
+everything from the `---` line of the second document on is kept byte for byte.
+When it is not clear where the first document ends, pvectl stops with an error
+and leaves the file as it was. YAML anchors,
 aliases and merge keys (`<<`) stay in entries that do not change; an alias
 whose entry changes may be replaced by its value. When a change cannot be
 written without breaking them, pvectl stops with an error and leaves the file
