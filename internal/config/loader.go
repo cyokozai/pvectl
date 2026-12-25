@@ -58,7 +58,9 @@ func LoadDefault() (*Config, error) {
 //
 // An existing file is not regenerated from the struct: only the keys
 // pvectl knows are rewritten, so comments, keys pvectl does not know,
-// the key order and the indentation width are kept (#93).
+// the key order and the indentation width are kept (#93). When that
+// cannot be done without the result reading back differently from cfg,
+// Save fails and the file is not touched.
 //
 // The file holds credentials, so it is written atomically with mode
 // 0600: a temporary file in the same directory is written, synced and
@@ -82,7 +84,7 @@ func Save(cfg *Config, path string) error {
 	}
 	data, err := render(cfg, old)
 	if err != nil {
-		return fmt.Errorf("failed to serialize config: %w", err)
+		return fmt.Errorf("config file %s was not changed: %w", path, err)
 	}
 
 	tmp, err := os.CreateTemp(dir, "."+filepath.Base(target)+".tmp-*")

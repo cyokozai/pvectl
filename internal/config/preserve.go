@@ -3,6 +3,7 @@ package config
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -39,7 +40,9 @@ type keySet map[string]keySet
 
 // render serializes cfg. When old is an existing config document, cfg
 // is merged into it so that comments, unknown keys, key order and the
-// indentation width survive; otherwise cfg is marshalled afresh.
+// indentation width survive; otherwise cfg is marshalled afresh. It fails
+// rather than return a document that does not read back as cfg, or one
+// that changes what an alias in old stands for.
 func render(cfg *Config, old []byte) ([]byte, error) {
 	var fresh yaml.Node
 	if err := fresh.Encode(cfg); err != nil {
@@ -55,14 +58,29 @@ func render(cfg *Config, old []byte) ([]byte, error) {
 		head := bytes.TrimRight(old, "\n")
 		return append(append(head, '\n'), data...), nil
 	}
+	if _, err := parse(old); err != nil {
+		return nil, fmt.Errorf("the existing file cannot be read, fix it by hand and try again: %w", err)
+	}
 	var doc yaml.Node
-	if yaml.Unmarshal(old, &doc) != nil || doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 {
-		return yaml.Marshal(cfg)
+	if err := yaml.Unmarshal(old, &doc); err != nil {
+		return nil, err
 	}
-	if doc.Content[0].Kind != yaml.MappingNode {
-		return yaml.Marshal(cfg)
+	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return yaml.Marshal(cfg) // an empty document
 	}
+	targets := map[*yaml.Node]string{}
+	walk(&doc, func(n *yaml.Node) {
+		if n.Kind == yaml.AliasNode {
+			targets[n] = text(n.Alias)
+		}
+		if n.Tag == "!!merge" {
+			n.Tag = "" // or yaml.v3 writes "!!merge <<:"
+		}
+	})
 	mergeMapping(doc.Content[0], &fresh, knownKeys)
+	if err := checkAliases(&doc, targets); err != nil {
+		return nil, err
+	}
 
 	var buf bytes.Buffer
 	enc := yaml.NewEncoder(&buf)
@@ -73,19 +91,109 @@ func render(cfg *Config, old []byte) ([]byte, error) {
 	if err := enc.Close(); err != nil {
 		return nil, fmt.Errorf("failed to serialize config: %w", err)
 	}
+	saved, err := parse(buf.Bytes())
+	if err != nil {
+		return nil, fmt.Errorf("the result would not be readable: %w", err)
+	}
+	if where := difference(cfg, saved); where != "" {
+		return nil, fmt.Errorf("%s would not read back as saved; "+
+			"if it uses a YAML merge key (<<) or a duplicate name, "+
+			"write its values out by hand and try again", where)
+	}
 	return buf.Bytes(), nil
 }
 
+// parse reads a config document. Only syntax errors are passed on: the
+// others may quote a value from the file, which may be a secret.
+func parse(data []byte) (*Config, error) {
+	var cfg Config
+	err := yaml.Unmarshal(data, &cfg)
+	if err == nil {
+		return &cfg, nil
+	}
+	if msg := err.Error(); strings.HasPrefix(msg, "yaml: line ") || strings.HasPrefix(msg, "yaml: unknown anchor ") {
+		return nil, err
+	}
+	return nil, errors.New("a key is duplicated or has a value of the wrong type")
+}
+
+// difference names the first place where got does not say what want
+// says, or returns "". The order of entries does not matter.
+func difference(want, got *Config) string {
+	switch {
+	case got.APIVersion != want.APIVersion:
+		return "apiVersion"
+	case got.Kind != want.Kind:
+		return "kind"
+	case got.CurrentContext != want.CurrentContext:
+		return "current-context"
+	}
+	for _, u := range want.Users {
+		if g := got.GetUser(u.Name); g == nil || *g != u {
+			return fmt.Sprintf("user %q", u.Name)
+		}
+	}
+	for _, n := range want.Nodes {
+		if g := got.GetNode(n.Name); g == nil || *g != n {
+			return fmt.Sprintf("node %q", n.Name)
+		}
+	}
+	for _, c := range want.Contexts {
+		if g := got.GetContext(c.Name); g == nil || *g != c {
+			return fmt.Sprintf("context %q", c.Name)
+		}
+	}
+	switch {
+	case len(got.Users) != len(want.Users):
+		return "users"
+	case len(got.Nodes) != len(want.Nodes):
+		return "nodes"
+	case len(got.Contexts) != len(want.Contexts):
+		return "contexts"
+	}
+	return ""
+}
+
+// checkAliases reports an alias whose anchor the merge removed or
+// changed. targets holds what each alias stood for before.
+func checkAliases(doc *yaml.Node, targets map[*yaml.Node]string) error {
+	present := map[*yaml.Node]bool{}
+	walk(doc, func(n *yaml.Node) { present[n] = true })
+	var err error
+	walk(doc, func(n *yaml.Node) {
+		if err == nil && n.Kind == yaml.AliasNode && (!present[n.Alias] || text(n.Alias) != targets[n]) {
+			err = fmt.Errorf("line %d uses the alias *%s, whose value this save would change or remove; "+
+				"replace the alias with the value itself and try again", n.Line, n.Value)
+		}
+	})
+	return err
+}
+
+// walk visits every node written in the document. It does not follow
+// aliases.
+func walk(n *yaml.Node, visit func(*yaml.Node)) {
+	visit(n)
+	for _, c := range n.Content {
+		walk(c, visit)
+	}
+}
+
+func text(n *yaml.Node) string {
+	data, _ := yaml.Marshal(n)
+	return string(data)
+}
+
 // mergeMapping writes the known keys of src into dst. Keys present in
-// both are merged in place, new keys are appended, and known keys src
-// no longer has are removed. Unknown keys of dst are not touched.
+// both are merged in place, new keys are appended unless a merge key
+// (<<) already supplies the same value, and known keys src no longer has
+// are removed. Unknown keys of dst are not touched.
 func mergeMapping(dst, src *yaml.Node, known keySet) {
 	for i := 0; i+1 < len(src.Content); i += 2 {
 		key, value := src.Content[i], src.Content[i+1]
 		sub := known[key.Value]
 		if j := findKey(dst, key.Value); j >= 0 {
 			dst.Content[j+1] = mergeValue(dst.Content[j+1], value, sub)
-		} else {
+		} else if inherited := lookup(dst, key.Value); inherited == nil || !says(inherited, value, sub) {
 			dst.Content = append(dst.Content, key, value)
 		}
 	}
@@ -102,13 +210,16 @@ func mergeMapping(dst, src *yaml.Node, known keySet) {
 
 // mergeValue returns the node to keep for one known key.
 func mergeValue(dst, src *yaml.Node, known keySet) *yaml.Node {
+	if dst.Kind == yaml.AliasNode && says(dst.Alias, src, known) {
+		return dst
+	}
 	if dst.Kind != src.Kind {
 		keepComments(src, dst)
 		return src
 	}
 	switch dst.Kind {
 	case yaml.ScalarNode:
-		if dst.Value == src.Value && dst.ShortTag() == src.ShortTag() {
+		if says(dst, src, nil) {
 			return dst
 		}
 		dst.Value, dst.Tag = src.Value, src.Tag
@@ -142,12 +253,11 @@ func mergeNamed(dst, src *yaml.Node, known keySet) {
 	for _, item := range dst.Content {
 		name := entryName(item)
 		s, ok := fresh[name]
-		if !ok || seen[name] || item.Kind != yaml.MappingNode {
+		if !ok || seen[name] {
 			continue
 		}
 		seen[name] = true
-		mergeMapping(item, s, known)
-		out = append(out, item)
+		out = append(out, mergeValue(item, s, known))
 	}
 	for _, item := range src.Content {
 		if name := entryName(item); !seen[name] {
@@ -163,10 +273,64 @@ func mergeNamed(dst, src *yaml.Node, known keySet) {
 }
 
 func entryName(item *yaml.Node) string {
-	if j := findKey(item, "name"); j >= 0 {
-		return item.Content[j+1].Value
+	if name := lookup(item, "name"); name != nil {
+		return name.Value
 	}
 	return ""
+}
+
+// lookup returns the value a key has when the mapping is read, following
+// aliases and merge keys (<<), or nil.
+func lookup(m *yaml.Node, key string) *yaml.Node {
+	m = resolve(m)
+	if j := findKey(m, key); j >= 0 {
+		return resolve(m.Content[j+1])
+	}
+	j := findKey(m, "<<")
+	if j < 0 {
+		return nil
+	}
+	merged := resolve(m.Content[j+1])
+	if merged.Kind != yaml.SequenceNode {
+		return lookup(merged, key)
+	}
+	for _, item := range merged.Content {
+		if value := lookup(item, key); value != nil {
+			return value
+		}
+	}
+	return nil
+}
+
+func resolve(n *yaml.Node) *yaml.Node {
+	if n.Kind == yaml.AliasNode {
+		return n.Alias
+	}
+	return n
+}
+
+// says reports whether dst already reads as src for the known keys.
+func says(dst, src *yaml.Node, known keySet) bool {
+	if dst.Kind != src.Kind {
+		return false
+	}
+	switch dst.Kind {
+	case yaml.ScalarNode:
+		return dst.Value == src.Value && dst.ShortTag() == src.ShortTag()
+	case yaml.MappingNode:
+		for key, sub := range known {
+			d, s := lookup(dst, key), lookup(src, key)
+			if d == nil || s == nil {
+				if (d != nil && !isZeroScalar(d)) || (s != nil && !isZeroScalar(s)) {
+					return false
+				}
+			} else if !says(d, s, sub) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
 }
 
 func findKey(m *yaml.Node, key string) int {
@@ -199,13 +363,13 @@ func isZeroScalar(n *yaml.Node) bool {
 	return false
 }
 
-// onlyComments reports whether data holds nothing but blank lines and
-// comments.
+// onlyComments reports whether data holds nothing but blank lines,
+// comments and document markers.
 func onlyComments(data []byte) bool {
 	sc := bufio.NewScanner(bytes.NewReader(data))
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
-		if line != "" && !strings.HasPrefix(line, "#") {
+		if line != "" && line != "---" && !strings.HasPrefix(line, "#") {
 			return false
 		}
 	}
