@@ -56,6 +56,10 @@ func LoadDefault() (*Config, error) {
 
 // Save writes the config to the given path.
 //
+// An existing file is not regenerated from the struct: only the keys
+// pvectl knows are rewritten, so comments, keys pvectl does not know,
+// the key order and the indentation width are kept (#93).
+//
 // The file holds credentials, so it is written atomically with mode
 // 0600: a temporary file in the same directory is written, synced and
 // renamed over the old one. A reader never sees half a file, a failed
@@ -72,7 +76,11 @@ func Save(cfg *Config, path string) error {
 		return fmt.Errorf("failed to create config directory: %w", err)
 	}
 
-	data, err := yaml.Marshal(cfg)
+	old, err := os.ReadFile(target) //nolint:gosec // the user's own config file
+	if err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("failed to read config file: %w", err)
+	}
+	data, err := render(cfg, old)
 	if err != nil {
 		return fmt.Errorf("failed to serialize config: %w", err)
 	}
