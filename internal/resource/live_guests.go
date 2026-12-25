@@ -60,6 +60,7 @@ func ListLiveGuests(ctx context.Context, c api.Client, guestType string) ([]api.
 			if i, ok := index[g.VMID]; ok {
 				guests[i] = withLive(guests[i], g)
 			} else {
+				index[g.VMID] = len(guests)
 				guests = append(guests, g)
 			}
 		}
