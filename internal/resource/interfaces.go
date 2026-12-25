@@ -28,8 +28,11 @@ type ReadOptions struct {
 	// fails the call instead of falling back to a spec built from the
 	// cluster list, which would be wrong (maxcpu as cores, no disks or
 	// NICs) and would change the guest if applied. The tables leave it
-	// off: they show the reason in the row and go on.
+	// off: they show the reason in the row and go on. List leaves out a
+	// guest the cluster list does not have, and says so through Warn.
 	RequireConfig bool
+	// Warn reports what a successful read left out.
+	Warn func(msg string)
 	// Concurrency bounds the parallel per-guest reads. Zero means
 	// DefaultConcurrency.
 	Concurrency int

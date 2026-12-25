@@ -160,23 +160,17 @@ func (h *Handler) List(ctx context.Context, c api.Client, opts resource.ReadOpti
 	cts := make([]*LinuxContainer, len(summaries))
 	if opts.Detail {
 		resource.ForEach(ctx, len(summaries), opts.Concurrency, func(ctx context.Context, i int) {
-			cts[i] = readDetail(ctx, c, summaries[i])
+			cts[i] = readDetail(ctx, c, summaries[i].GuestSummary)
 		})
 		if opts.RequireConfig {
-			var errs []error
-			for _, obj := range cts {
-				if obj.configErr != nil {
-					errs = append(errs, fmt.Errorf("linuxcontainer %q (vmid %d): config not read, so its spec cannot be printed: %w",
-						obj.Metadata.Name, obj.Status.VMID, obj.configErr))
-				}
-			}
-			if err := errors.Join(errs...); err != nil {
+			cts, err = resource.WithConfig(ctx, opts, "linuxcontainer", summaries, cts, func(o *LinuxContainer) error { return o.configErr })
+			if err != nil {
 				return nil, err
 			}
 		}
 	} else {
 		for i, g := range summaries {
-			cts[i] = newLinuxContainerFromSummary(g)
+			cts[i] = newLinuxContainerFromSummary(g.GuestSummary)
 		}
 	}
 
