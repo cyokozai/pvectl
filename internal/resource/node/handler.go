@@ -49,22 +49,25 @@ func (h *Handler) Columns(bool) []printer.Column {
 			if !online(o) {
 				return "-"
 			}
-			return fmt.Sprintf("%d", node(o).Status.Cores)
+			return coresCell(node(o).Status.Cores)
 		}},
 		{Name: "CPU%", Extract: func(o printer.Object) string {
 			if !online(o) {
 				return "-"
 			}
-			return fmt.Sprintf("%.0f%%", node(o).Status.CPU*100)
+			return percentCell(node(o).Status.CPU)
 		}},
 		{Name: "MEMORY", Extract: func(o printer.Object) string {
 			if !online(o) {
 				return "-"
 			}
 			st := node(o).Status
-			return guestnet.Bytes(st.MemoryUsed) + "/" + guestnet.Bytes(st.MaxMem)
+			if st.MemoryUsed == nil && st.MaxMem == nil {
+				return "-"
+			}
+			return bytesCell(st.MemoryUsed) + "/" + bytesCell(st.MaxMem)
 		}},
-		{Name: "UPTIME", Extract: func(o printer.Object) string { return formatUptime(node(o).Status.Uptime) }},
+		{Name: "UPTIME", Extract: func(o printer.Object) string { return uptimeCell(node(o).Status.Uptime) }},
 		{Name: "BRIDGES", WideOnly: true, Extract: func(o printer.Object) string { return node(o).bridgesCell() }},
 	}
 }
@@ -163,9 +166,16 @@ func (h *Handler) Describe(ctx context.Context, c api.Client, name string, w io.
 	p("Kind:\t%s", n.Kind)
 	p("Status:\t%s", st.State)
 	if st.State == "online" {
-		p("CPU:\t%.0f%% of %d cores", st.CPU*100, st.Cores)
-		p("Memory:\t%s of %s", guestnet.Bytes(st.MemoryUsed), guestnet.Bytes(st.MaxMem))
-		p("Uptime:\t%s", formatUptime(st.Uptime))
+		cpu, memory := "-", "-"
+		if st.CPU != nil || st.Cores != nil {
+			cpu = fmt.Sprintf("%s of %s cores", percentCell(st.CPU), coresCell(st.Cores))
+		}
+		if st.MemoryUsed != nil || st.MaxMem != nil {
+			memory = bytesCell(st.MemoryUsed) + " of " + bytesCell(st.MaxMem)
+		}
+		p("CPU:\t%s", cpu)
+		p("Memory:\t%s", memory)
+		p("Uptime:\t%s", uptimeCell(st.Uptime))
 	}
 	switch {
 	case st.BridgesError != "":
@@ -228,6 +238,36 @@ func (n *Node) readBridges(ctx context.Context, c api.Client) {
 		})
 	}
 	sort.Slice(n.Status.Bridges, func(i, j int) bool { return n.Status.Bridges[i].Name < n.Status.Bridges[j].Name })
+}
+
+// The cells below show "-" for a value the cluster did not report,
+// which is not the same as 0.
+func coresCell(v *int) string {
+	if v == nil {
+		return "-"
+	}
+	return fmt.Sprintf("%d", *v)
+}
+
+func percentCell(v *float64) string {
+	if v == nil {
+		return "-"
+	}
+	return fmt.Sprintf("%.0f%%", *v*100)
+}
+
+func bytesCell(v *uint64) string {
+	if v == nil {
+		return "-"
+	}
+	return guestnet.Bytes(*v)
+}
+
+func uptimeCell(v *int64) string {
+	if v == nil {
+		return "-"
+	}
+	return formatUptime(*v)
 }
 
 // formatUptime renders seconds as "3d4h", "2h5m", or "42s", as the

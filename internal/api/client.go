@@ -82,16 +82,17 @@ type StorageSummary struct {
 	Avail   uint64
 }
 
-// NodeSummary is one row of /nodes. The load fields are reported for
-// an online node only; an offline one leaves them zero.
+// NodeSummary is one row of /nodes. A load field is nil when the row
+// does not carry it: an offline node has none, nor does any node for a
+// token without Sys.Audit (#142). Nil is "not reported", not 0.
 type NodeSummary struct {
 	Name   string
-	Status string  // online | offline | unknown
-	CPU    float64 // current usage fraction
-	MaxCPU int
-	Mem    uint64
-	MaxMem uint64
-	Uptime int64
+	Status string   // online | offline | unknown
+	CPU    *float64 // current usage fraction
+	MaxCPU *int
+	Mem    *uint64
+	MaxMem *uint64
+	Uptime *int64
 }
 
 // NodeInterface is one row of /nodes/{node}/network: an interface as

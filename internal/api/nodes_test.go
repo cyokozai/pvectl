@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -19,8 +20,12 @@ func TestListNodes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListNodes() error = %v", err)
 	}
-	want := []NodeSummary{{Name: "pve1", Status: "online"}, {Name: "pve2", Status: "offline"}}
-	if !slices.Equal(nodes, want) {
+	// The online node reports zeroes; the offline one reports nothing.
+	want := []NodeSummary{
+		{Name: "pve1", Status: "online", CPU: new(0.0), MaxCPU: new(0), Mem: new(uint64(0)), MaxMem: new(uint64(0)), Uptime: new(int64(0))},
+		{Name: "pve2", Status: "offline"},
+	}
+	if !reflect.DeepEqual(nodes, want) {
 		t.Errorf("ListNodes() = %+v, want %+v", nodes, want)
 	}
 	if !s.SawRequest("GET", "/api2/json/nodes") {
@@ -44,9 +49,9 @@ func TestListNodesUsage(t *testing.T) {
 	}
 	want := []NodeSummary{{
 		Name: "pve1", Status: "online",
-		CPU: 0.125, MaxCPU: 8, Mem: 3 << 30, MaxMem: 32 << 30, Uptime: 90061,
+		CPU: new(0.125), MaxCPU: new(8), Mem: new(uint64(3 << 30)), MaxMem: new(uint64(32 << 30)), Uptime: new(int64(90061)),
 	}}
-	if !slices.Equal(nodes, want) {
+	if !reflect.DeepEqual(nodes, want) {
 		t.Errorf("ListNodes() = %+v, want %+v", nodes, want)
 	}
 }

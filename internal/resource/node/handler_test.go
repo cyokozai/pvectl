@@ -20,8 +20,8 @@ func seededFake() *apitest.Fake {
 	return &apitest.Fake{
 		Nodes: []api.NodeSummary{
 			{Name: "pve2", Status: "offline"},
-			{Name: "pve1", Status: "online", CPU: 0.125, MaxCPU: 8, Mem: 3 << 30, MaxMem: 32 << 30, Uptime: 90061},
-			{Name: "pve3", Status: "online", CPU: 0.5, MaxCPU: 4, Mem: 1 << 30, MaxMem: 8 << 30, Uptime: 59},
+			{Name: "pve1", Status: "online", CPU: new(0.125), MaxCPU: new(8), Mem: new(uint64(3 << 30)), MaxMem: new(uint64(32 << 30)), Uptime: new(int64(90061))},
+			{Name: "pve3", Status: "online", CPU: new(0.5), MaxCPU: new(4), Mem: new(uint64(1 << 30)), MaxMem: new(uint64(8 << 30)), Uptime: new(int64(59))},
 		},
 		NodeNetworks: map[string][]api.NodeInterface{
 			"pve1": {

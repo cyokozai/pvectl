@@ -335,6 +335,10 @@ content read shows `<forbidden>` in `TEMPLATES` / `ISOS`. `-o wide` adds
 `-o name` have no place for a placeholder row, so a node that refuses the
 storage read fails them (an offline node is left out).
 
+A token without `Sys.Audit` on a node gets only its name and state. `get
+node` shows `-` for what was not returned, and `-o yaml` / `-o json` leave
+those fields out; a value of 0 is one the node reported.
+
 ## 5. Imperative verbs
 
 `start`, `stop`, `exec`, and `migrate` are one-off operations. They leave no
