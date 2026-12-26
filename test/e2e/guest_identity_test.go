@@ -3,6 +3,7 @@ package e2e
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -12,7 +13,7 @@ import (
 	"github.com/cyokozai/pvectl/test/pvefake"
 )
 
-var rxHint = regexp.MustCompile("pvectl [a-z]+ (vm|lxc) [^`);]+")
+var rxHint = regexp.MustCompile("pvectl( --[a-z]+ ('[^']*'|[^ '])+)* [a-z]+ (vm|lxc) [^`);]+")
 
 // runHint runs the command that an error suggests, as a user would.
 func runHint(t *testing.T, e *env, err error) {
@@ -25,7 +26,11 @@ func runHint(t *testing.T, e *env, err error) {
 		t.Fatalf("error %q suggests no command", err)
 	}
 	t.Logf("%v\nrunning: %s", err, hint)
-	mustRun(t, e, strings.Fields(hint)[1:]...)
+	words, err := exec.Command("sh", "-c", `printf '%s\n' `+hint).Output()
+	if err != nil {
+		t.Fatalf("a shell does not take %s: %v", hint, err)
+	}
+	mustRun(t, e, strings.Split(strings.TrimSpace(string(words)), "\n")[1:]...)
 }
 
 func writeGuestManifest(t *testing.T, kind, name string) string {

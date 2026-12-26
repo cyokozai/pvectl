@@ -291,15 +291,22 @@ func TestDeleteTheSameGuestTwice(t *testing.T) {
 	}
 }
 
-// The arguments before one that does not resolve are still acted on.
-func TestDeleteStopsAtTheFirstUnknownName(t *testing.T) {
-	e := newTwinsEnv(t, vmType)
-	stdout, _, err := e.run(t, "delete", "vm", "db", "nope", "140")
-	if err == nil || stdout != "virtualmachine/db deleted\n" {
-		t.Errorf("stdout = %q, error = %v, want db deleted and a failure", stdout, err)
-	}
-	if e.server.Guest(130) != nil || e.server.Guest(140) == nil {
-		t.Error("want vmid 130 deleted and vmid 140 left alone")
+// One argument that does not resolve keeps the command from acting on
+// any, wherever it stands.
+func TestNothingIsDoneWhenAnArgumentDoesNotResolve(t *testing.T) {
+	for _, g := range guestTypes {
+		for _, verb := range []string{"delete", "start", "stop"} {
+			for _, args := range [][]string{{"db", "nope", "140"}, {"db", "902"}, {"db", "web"}} {
+				t.Run(verb+" "+g.arg+" "+strings.Join(args, " "), func(t *testing.T) {
+					e := newTwinsEnv(t, g)
+					stdout, _, err := e.run(t, append([]string{verb, g.arg}, args...)...)
+					if err == nil || stdout != "" {
+						t.Errorf("stdout = %q, error = %v, want no output and a failure", stdout, err)
+					}
+					assertNoWrites(t, e)
+				})
+			}
+		}
 	}
 }
 

@@ -215,6 +215,10 @@ func TestConfigInitAppendsToExisting(t *testing.T) {
 	if !strings.Contains(e.screen(), "Warning") {
 		t.Errorf("skipping TLS verification must warn:\n%s", e.screen())
 	}
+	// Without --config, it would switch the context of another file.
+	if want := "switch with: pvectl --config " + e.configPath + " config use-context lab\n"; !strings.Contains(e.screen(), want) {
+		t.Errorf("screen does not have %q:\n%s", want, e.screen())
+	}
 }
 
 func TestConfigInitSetsCurrentWhenAsked(t *testing.T) {

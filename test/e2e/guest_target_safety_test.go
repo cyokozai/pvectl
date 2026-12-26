@@ -76,8 +76,11 @@ func TestDeleteTheSameNumberAgain(t *testing.T) {
 			if want, stdout := g.id+"/web (vmid 902) deleted\n", mustRun(t, e, "delete", g.arg, "902"); stdout != want {
 				t.Errorf("stdout = %q, want %q", stdout, want)
 			}
-			if stdout, _, err := e.run(t, "delete", g.arg, "902"); err == nil {
-				t.Errorf("second delete: stdout = %q, error = nil, want an error", stdout)
+			stdout, _, err := e.run(t, "delete", g.arg, "902")
+			want := fmt.Sprintf(`%s "902": not found (no %s has vmid 902; vmid 904 is named "902"); use: pvectl delete %s 904`,
+				g.id, kindNames[g.arg], g.arg)
+			if err == nil || err.Error() != want {
+				t.Errorf("second delete: stdout = %q, error = %v\nwant    %s", stdout, err, want)
 			}
 			if e.server.Guest(904) == nil {
 				t.Error("the guest named 902 (vmid 904) was deleted")
@@ -111,6 +114,23 @@ func TestDeleteANumberOfTheOtherKindThatIsAlsoAName(t *testing.T) {
 			_, _, err := e.run(t, "delete", g.arg, "900")
 			want := fmt.Sprintf(`%s "900": not found (vmid 900 is a %s; vmid 901 is named "900"); use: pvectl delete %s 900; or: pvectl delete %s 901`,
 				g.id, kindNames[other.arg], other.arg, g.arg)
+			if err == nil || err.Error() != want {
+				t.Errorf("error = %v\nwant    %s", err, want)
+			}
+			assertNoWrites(t, e)
+		})
+	}
+}
+
+// A guest of the other kind that has the number as its name too is no
+// better match, so only the one of the typed kind is suggested.
+func TestDeleteANumberThatBothKindsAreNamed(t *testing.T) {
+	for _, g := range guestTypes {
+		t.Run(g.arg, func(t *testing.T) {
+			e := newNodesEnv(t, otherKind(g).guest(903, "902", "stopped", 1, 512), g.guest(904, "902", "stopped", 1, 512))
+			_, _, err := e.run(t, "delete", g.arg, "902")
+			want := fmt.Sprintf(`%s "902": not found (no %s has vmid 902; vmid 904 is named "902"); use: pvectl delete %s 904`,
+				g.id, kindNames[g.arg], g.arg)
 			if err == nil || err.Error() != want {
 				t.Errorf("error = %v\nwant    %s", err, want)
 			}
