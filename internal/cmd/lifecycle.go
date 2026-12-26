@@ -1,8 +1,6 @@
 package cmd
 
 import (
-	"fmt"
-
 	"github.com/spf13/cobra"
 
 	"github.com/cyokozai/pvectl/internal/cliopt"
@@ -11,10 +9,12 @@ import (
 
 func newStartCmd(f *cliopt.Factory, reg *resource.Registry) *cobra.Command {
 	return &cobra.Command{
-		Use:     "start TYPE NAME [NAME...]",
-		Short:   "Start resources",
-		Example: `  pvectl start vm web-server`,
-		Args:    cobra.MinimumNArgs(2),
+		Use:   "start TYPE NAME|VMID...",
+		Short: "Start resources",
+		Long:  "Start resources.\n\n" + vmidHelp,
+		Example: `  pvectl start vm web-server
+  pvectl start vm 120`,
+		Args: cobra.MinimumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			h, err := reg.Lookup(args[0])
 			if err != nil {
@@ -28,23 +28,19 @@ func newStartCmd(f *cliopt.Factory, reg *resource.Registry) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			for _, name := range args[1:] {
-				if err := starter.Start(cmd.Context(), client, name); err != nil {
-					return err
-				}
-				fmt.Fprintf(cmd.OutOrStdout(), "%s started\n", resourceID(h, name))
-			}
-			return nil
+			return forEachGuest(cmd, client, reg, starter, args[1:], "start", "started", starter.Start)
 		},
 	}
 }
 
 func newStopCmd(f *cliopt.Factory, reg *resource.Registry) *cobra.Command {
 	return &cobra.Command{
-		Use:     "stop TYPE NAME [NAME...]",
-		Short:   "Stop resources",
-		Example: `  pvectl stop vm web-server`,
-		Args:    cobra.MinimumNArgs(2),
+		Use:   "stop TYPE NAME|VMID...",
+		Short: "Stop resources",
+		Long:  "Stop resources.\n\n" + vmidHelp,
+		Example: `  pvectl stop vm web-server
+  pvectl stop vm 120`,
+		Args: cobra.MinimumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			h, err := reg.Lookup(args[0])
 			if err != nil {
@@ -58,13 +54,7 @@ func newStopCmd(f *cliopt.Factory, reg *resource.Registry) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			for _, name := range args[1:] {
-				if err := stopper.Stop(cmd.Context(), client, name); err != nil {
-					return err
-				}
-				fmt.Fprintf(cmd.OutOrStdout(), "%s stopped\n", resourceID(h, name))
-			}
-			return nil
+			return forEachGuest(cmd, client, reg, stopper, args[1:], "stop", "stopped", stopper.Stop)
 		},
 	}
 }

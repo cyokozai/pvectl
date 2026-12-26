@@ -194,14 +194,14 @@ power state and `onboot`.
 
 | Verb | |
 |---|---|
-| `get TYPE [NAME...]` | list or show resources |
-| `describe TYPE NAME` | detailed live state |
+| `get TYPE [NAME\|VMID...]` | list or show resources |
+| `describe TYPE NAME\|VMID...` | detailed live state |
 | `apply -f FILE` | create or update from manifests (idempotent) |
 | `diff -f FILE` | managed-key diff; exit 0 in sync, 1 drift, >1 error |
-| `delete TYPE NAME` / `delete -f FILE` | delete by name or by manifest |
-| `start TYPE NAME` / `stop TYPE NAME` | power a guest on or off |
-| `exec TYPE NAME -- CMD` | run a command in a guest via the QEMU guest agent |
-| `migrate TYPE NAME --to NODE` | move a guest to another node |
+| `delete TYPE NAME\|VMID...` / `delete -f FILE` | delete by name, vmid, or manifest |
+| `start TYPE NAME\|VMID...` / `stop TYPE NAME\|VMID...` | power a guest on or off |
+| `exec TYPE NAME\|VMID -- CMD` | run a command in a guest via the QEMU guest agent |
+| `migrate TYPE NAME\|VMID --to NODE` | move a guest to another node |
 | `config SUBCOMMAND` | `init` / `view` / `get-contexts` / `current-context` / `use-context` |
 | `completion SHELL` | `bash` / `zsh` / `fish` / `powershell` |
 | `version` | version, commit, and build date |
@@ -212,6 +212,24 @@ and `linuxcontainers` name `LinuxContainer` (see
 [linuxcontainer.md](linuxcontainer.md)); `node` / `no` and `storage` / `sto`
 name the read-only `Node` and `Storage`. New kinds join through a resource
 registry, so they gain every verb above without a new command.
+
+A VM or an LXC container is given by its name or its vmid. Proxmox VE lets
+several guests share a name; the vmid tells them apart:
+
+```console
+$ pvectl stop vm web
+Error: virtualmachine "web" matches vmids 120 (node pve1), 140 (node pve1); name one by its vmid, for example: pvectl stop vm 120
+$ pvectl stop vm 140
+virtualmachine/web (vmid 140) stopped
+```
+
+Names and vmids can be mixed, and a guest given twice counts once. An argument
+that is only digits is taken as a vmid first, and as a name only when no guest
+of that `TYPE` has the vmid; the result line then shows the vmid it reached.
+Each guest after the first is looked up again just before its turn, and the
+command stops if its vmid now belongs to a guest of another name or kind.
+In a manifest, `metadata.name` is always a name; pin a vmid there with
+`spec.vmid`.
 
 Global flags, accepted by every verb:
 
@@ -240,7 +258,7 @@ pvectl delete -f vm.yaml
 
 `delete` does not stop a running guest. It reads the power state from
 `status/current` and, if the guest is running, exits with an error that says to
-stop it first (`pvectl stop vm web-server`) instead of passing on Proxmox's
+stop it first (`pvectl stop vm 120`) instead of passing on Proxmox's
 bare 500.
 
 ### What `get` reads, per output format

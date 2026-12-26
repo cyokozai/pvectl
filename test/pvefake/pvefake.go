@@ -6,6 +6,7 @@
 package pvefake
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -34,6 +35,10 @@ type Guest struct {
 	// the row of a guest pvestatd has not measured yet: no name, no
 	// sizing.
 	ClusterStatus string
+	// ClusterName, when non-empty, is the name /cluster/resources reports
+	// instead of Name: Proxmox's placeholder for a new guest (#127), or
+	// the old name of a guest renamed a moment ago.
+	ClusterName string
 	// Unlisted keeps the guest out of /cluster/resources while the
 	// node's own guest list and its config have it: the first seconds
 	// after a create, before pvestatd sees it (#119).
@@ -117,7 +122,8 @@ type Server struct {
 	nextID int
 	// failNext maps an operation (create, clone, update, delete, start,
 	// stop) to a task exit status; the next matching task fails with it.
-	failNext map[string]string
+	failNext  map[string]string
+	afterNext map[string]func() // operation -> see AfterNext
 	// Token, when set, is the only accepted PVEAPIToken value.
 	Token string
 	// VerifyOSTemplate makes an lxc create fail unless its ostemplate is
@@ -193,6 +199,7 @@ func New() *Server {
 		guests:      map[int]*Guest{},
 		nextID:      100,
 		failNext:    map[string]string{},
+		afterNext:   map[string]func(){},
 		taskResults: map[string]string{},
 		execRuns:    map[int]int{},
 		execPID:     1000,
@@ -267,6 +274,15 @@ func (s *Server) FailNext(op, exitStatus string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.failNext[op] = exitStatus
+}
+
+// AfterNext runs change once the next task of the given operation is
+// done, before its answer is sent: somebody else at work on the cluster
+// while a command runs. change may call the Server's methods.
+func (s *Server) AfterNext(op string, change func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.afterNext[op] = change
 }
 
 // SetExec programs the guest agent's answers for subsequent
@@ -459,7 +475,7 @@ func (s *Server) handleResources(w http.ResponseWriter, _ *http.Request) {
 		row := map[string]any{
 			"id":     fmt.Sprintf("%s/%d", g.Type, g.VMID),
 			"vmid":   float64(g.VMID),
-			"name":   g.Name,
+			"name":   cmp.Or(g.ClusterName, g.Name),
 			"node":   g.Node,
 			"type":   g.Type,
 			"status": status,
@@ -947,7 +963,12 @@ func (s *Server) finishTask(w http.ResponseWriter, node, op string) {
 	if s.dropTaskStatus > 0 {
 		w.Header().Set("Connection", "close")
 	}
+	change := s.afterNext[op]
+	delete(s.afterNext, op)
 	s.mu.Unlock()
+	if change != nil {
+		change()
+	}
 	writeData(w, upid)
 }
 

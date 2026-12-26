@@ -14,7 +14,6 @@ import (
 	"github.com/cyokozai/pvectl/internal/resource"
 	"github.com/cyokozai/pvectl/internal/resource/guestnet"
 	"github.com/cyokozai/pvectl/internal/runtime"
-	"github.com/cyokozai/pvectl/internal/verbose"
 )
 
 // Handler implements resource.Handler for VirtualMachine.
@@ -22,11 +21,11 @@ type Handler struct{}
 
 // Interface guards.
 var (
-	_ resource.Handler = (*Handler)(nil)
-	_ resource.Applier = (*Handler)(nil)
-	_ resource.Deleter = (*Handler)(nil)
-	_ resource.Starter = (*Handler)(nil)
-	_ resource.Stopper = (*Handler)(nil)
+	_ resource.GuestHandler = (*Handler)(nil)
+	_ resource.Applier      = (*Handler)(nil)
+	_ resource.Deleter      = (*Handler)(nil)
+	_ resource.Starter      = (*Handler)(nil)
+	_ resource.Stopper      = (*Handler)(nil)
 )
 
 // NewHandler returns the VirtualMachine handler.
@@ -34,6 +33,9 @@ func NewHandler() *Handler { return &Handler{} }
 
 // GVK implements resource.Handler.
 func (h *Handler) GVK() runtime.GVK { return GroupVersionKind }
+
+// GuestKind implements resource.GuestHandler.
+func (h *Handler) GuestKind() resource.GuestKind { return resource.VirtualMachine }
 
 // Aliases implements resource.Handler.
 func (h *Handler) Aliases() []string {
@@ -180,19 +182,15 @@ func (h *Handler) List(ctx context.Context, c api.Client, opts resource.ReadOpti
 	return objs, nil
 }
 
-// Get implements resource.Handler. The returned object round-trips:
+// Get implements resource.GuestHandler. The returned object round-trips:
 // `get vm x -o yaml | pvectl apply -f -` applies as unchanged. With
 // opts.Detail the VM's network is read as well.
-func (h *Handler) Get(ctx context.Context, c api.Client, name string, opts resource.ReadOptions) (printer.Object, error) {
-	summary, err := h.findQemu(ctx, c, name)
+func (h *Handler) Get(ctx context.Context, c api.Client, g *resource.Guest, opts resource.ReadOptions) (printer.Object, error) {
+	cfg, err := c.QemuConfig(ctx, summaryRef(&g.GuestSummary))
 	if err != nil {
 		return nil, err
 	}
-	cfg, err := c.QemuConfig(ctx, summaryRef(summary))
-	if err != nil {
-		return nil, err
-	}
-	live := resource.LiveGuest(ctx, c, *summary)
+	live := resource.LiveGuest(ctx, c, g.GuestSummary)
 	vm := newVMFromConfig(live, cfg)
 	if opts.Detail {
 		vm.readNetwork(ctx, c, live, cfg)
@@ -200,13 +198,9 @@ func (h *Handler) Get(ctx context.Context, c api.Client, name string, opts resou
 	return vm, nil
 }
 
-// Delete implements resource.Handler.
-func (h *Handler) Delete(ctx context.Context, c api.Client, name string) error {
-	summary, err := h.findQemu(ctx, c, name)
-	if err != nil {
-		return err
-	}
-	ref := summaryRef(summary)
+// Delete implements resource.Deleter.
+func (h *Handler) Delete(ctx context.Context, c api.Client, g *resource.Guest) error {
+	ref := summaryRef(&g.GuestSummary)
 	// PVE refuses to destroy a running VM with a bare 500; say how to
 	// get past it instead (#112). status/current, not the cluster row,
 	// which lags behind a recent start or stop (#109).
@@ -215,32 +209,24 @@ func (h *Handler) Delete(ctx context.Context, c api.Client, name string) error {
 		return err
 	}
 	if status == "running" {
-		return fmt.Errorf("virtualmachine %q is running — stop it first (pvectl stop vm %s)", name, name)
+		return fmt.Errorf("virtualmachine %s is running — stop it first (pvectl stop vm %d)", g, g.VMID)
 	}
 	return c.DeleteGuest(ctx, ref)
 }
 
 // Start implements resource.Starter.
-func (h *Handler) Start(ctx context.Context, c api.Client, name string) error {
-	summary, err := h.findQemu(ctx, c, name)
-	if err != nil {
-		return err
-	}
-	return c.StartGuest(ctx, summaryRef(summary))
+func (h *Handler) Start(ctx context.Context, c api.Client, g *resource.Guest) error {
+	return c.StartGuest(ctx, summaryRef(&g.GuestSummary))
 }
 
 // Stop implements resource.Stopper.
-func (h *Handler) Stop(ctx context.Context, c api.Client, name string) error {
-	summary, err := h.findQemu(ctx, c, name)
-	if err != nil {
-		return err
-	}
-	return c.StopGuest(ctx, summaryRef(summary))
+func (h *Handler) Stop(ctx context.Context, c api.Client, g *resource.Guest) error {
+	return c.StopGuest(ctx, summaryRef(&g.GuestSummary))
 }
 
-// Describe implements resource.Handler.
-func (h *Handler) Describe(ctx context.Context, c api.Client, name string, w io.Writer) error {
-	obj, err := h.Get(ctx, c, name, resource.ReadOptions{Detail: true})
+// Describe implements resource.GuestHandler.
+func (h *Handler) Describe(ctx context.Context, c api.Client, g *resource.Guest, w io.Writer) error {
+	obj, err := h.Get(ctx, c, g, resource.ReadOptions{Detail: true})
 	if err != nil {
 		return err
 	}
@@ -309,61 +295,6 @@ func (h *Handler) Describe(ctx context.Context, c api.Client, name string, w io.
 	return tw.Flush()
 }
 
-// findQemu resolves a qemu guest by name, returning its cluster summary.
-func (h *Handler) findQemu(ctx context.Context, c api.Client, name string) (*api.GuestSummary, error) {
-	guests, err := c.ListGuests(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var matches, qemuMatches []api.GuestSummary
-	for _, g := range guests {
-		if g.Name != name {
-			continue
-		}
-		matches = append(matches, g)
-		if g.Type == "qemu" {
-			qemuMatches = append(qemuMatches, g)
-		}
-	}
-	if len(qemuMatches) == 0 {
-		if qemuMatches, err = namelessByConfig(ctx, c, guests, name); err != nil {
-			return nil, err
-		}
-	}
-	if len(qemuMatches) == 0 {
-		// Created a moment ago: no row at all yet (#119).
-		if qemuMatches, err = api.NamedOnNodes(ctx, c, "qemu", name); err != nil {
-			return nil, err
-		}
-	}
-	log := verbose.FromContext(ctx)
-	switch {
-	case len(qemuMatches) == 1:
-		log.Logf(verbose.LevelResolve, "resolved virtualmachine %q to vmid %d on node %s",
-			name, qemuMatches[0].VMID, qemuMatches[0].Node)
-		return &qemuMatches[0], nil
-	case len(qemuMatches) > 1:
-		ids := make([]string, len(qemuMatches))
-		for i, m := range qemuMatches {
-			ids[i] = fmt.Sprintf("%d (node %s)", m.VMID, m.Node)
-		}
-		return nil, fmt.Errorf("virtualmachine %q matches vmids %s; identify it by spec.vmid: %w",
-			name, strings.Join(ids, ", "), api.ErrAmbiguousName)
-	case len(matches) > 0:
-		// Names are resolved per kind (ADR-010 §1): a container that
-		// shares the name is a different object, so this VM does not
-		// exist. The hint keeps "get vm <lxc name>" from looking like a
-		// silent miss.
-		log.Logf(verbose.LevelResolve, "no virtualmachine named %q; a %s guest (vmid %d) has that name",
-			name, matches[0].Type, matches[0].VMID)
-		return nil, fmt.Errorf("virtualmachine %q: %w (a %s guest has that name, and it is not a VirtualMachine)",
-			name, api.ErrNotFound, matches[0].Type)
-	default:
-		log.Logf(verbose.LevelResolve, "no virtualmachine named %q among %d cluster guests", name, len(guests))
-		return nil, fmt.Errorf("virtualmachine %q: %w", name, api.ErrNotFound)
-	}
-}
-
 // resolveRef finds the guest a manifest refers to: by vmid when pinned,
 // else by name among qemu guests only. Returns nil when the VM does not
 // exist yet. An LXC container with the same name is a different object
@@ -377,7 +308,7 @@ func (h *Handler) resolveRef(ctx context.Context, c api.Client, name string, spe
 		if err == nil {
 			// A config read failure is returned as it is: ErrNotFound
 			// here must not fall through to the create branch below.
-			if owner, err = nameFromConfig(ctx, c, owner, name); err != nil {
+			if owner, err = resource.NameFromConfig(ctx, c, resource.VirtualMachine, owner, name); err != nil {
 				return nil, err
 			}
 		}
@@ -390,7 +321,7 @@ func (h *Handler) resolveRef(ctx context.Context, c api.Client, name string, spe
 		case errors.Is(err, api.ErrNotFound):
 			// Creating under a pinned vmid: the name must not already be
 			// taken by another VM, or apply would duplicate it.
-			existing, findErr := h.findQemu(ctx, c, name)
+			existing, findErr := resource.FindManifestGuest(ctx, c, resource.VirtualMachine, name)
 			if findErr == nil {
 				// The VM found by name can be the pinned one itself:
 				// created a moment ago, it is on its node's list but not
@@ -410,7 +341,7 @@ func (h *Handler) resolveRef(ctx context.Context, c api.Client, name string, spe
 		}
 	}
 
-	summary, err := h.findQemu(ctx, c, name)
+	summary, err := resource.FindManifestGuest(ctx, c, resource.VirtualMachine, name)
 	switch {
 	case err == nil:
 		return summaryRef(summary), nil
@@ -528,55 +459,6 @@ func describeNetworks(p func(string, ...any), vm *VM) {
 			p("  %s:\t%s %s", ifc.Name, ifc.MACAddress, strings.Join(ifc.IPAddresses, " "))
 		}
 	}
-}
-
-// nameFromConfig names a VM by the name in its config when the cluster
-// row does not carry want. pvestatd refreshes /cluster/resources only
-// every few seconds, so a VM created moments ago is listed without a
-// name (#111) or under Proxmox's placeholder "VM <vmid>" (#127); its
-// config is not behind. A row named want, and a guest of another kind,
-// are returned as they are, without the extra GET, and so is the row of
-// a config that has no name.
-func nameFromConfig(ctx context.Context, c api.Client, owner *api.GuestSummary, want string) (*api.GuestSummary, error) {
-	if owner.Name == want || owner.Type != "qemu" {
-		return owner, nil
-	}
-	cfg, err := c.QemuConfig(ctx, summaryRef(owner))
-	if err != nil {
-		return nil, err
-	}
-	configName, _ := cfg["name"].(string)
-	if configName == "" {
-		return owner, nil
-	}
-	named := *owner
-	named.Name = configName
-	return &named, nil
-}
-
-// namelessByConfig returns the qemu guests whose cluster row has no
-// name yet but whose config names them name. A VM created moments ago
-// is listed without a name until pvestatd catches up (#116), so a
-// lookup by name that matched no row asks the nameless rows' configs.
-// A row whose guest is gone by the time its config is read is skipped.
-func namelessByConfig(ctx context.Context, c api.Client, guests []api.GuestSummary, name string) ([]api.GuestSummary, error) {
-	var matches []api.GuestSummary
-	for i := range guests {
-		if guests[i].Name != "" || guests[i].Type != "qemu" {
-			continue
-		}
-		named, err := nameFromConfig(ctx, c, &guests[i], name)
-		switch {
-		case errors.Is(err, api.ErrNotFound):
-			continue
-		case err != nil:
-			return nil, err
-		}
-		if named.Name == name {
-			matches = append(matches, *named)
-		}
-	}
-	return matches, nil
 }
 
 // checkVMIDOwner rejects a pinned vmid that belongs to a different

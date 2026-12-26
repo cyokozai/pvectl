@@ -142,7 +142,7 @@ func TestExecRejectsTypeMismatch(t *testing.T) {
 		if !errors.Is(err, api.ErrNotFound) {
 			t.Fatalf("exec ct <VM>: error = %v, want ErrNotFound", err)
 		}
-		for _, want := range []string{"linuxcontainer/web-server", "VirtualMachine", `TYPE "vm"`} {
+		for _, want := range []string{`linuxcontainer "web-server"`, "VirtualMachine", "pvectl exec vm 100"} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("error %q does not mention %q", err, want)
 			}
@@ -159,7 +159,7 @@ func TestExecRejectsTypeMismatch(t *testing.T) {
 		if !errors.Is(err, api.ErrNotFound) {
 			t.Fatalf("exec vm <container>: error = %v, want ErrNotFound", err)
 		}
-		for _, want := range []string{"virtualmachine/ct-box", "LinuxContainer", `TYPE "ct"`} {
+		for _, want := range []string{`virtualmachine "ct-box"`, "LinuxContainer"} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("error %q does not mention %q", err, want)
 			}
@@ -179,7 +179,7 @@ func TestExecRejectsTypeMismatch(t *testing.T) {
 		if !strings.Contains(err.Error(), "LinuxContainer") {
 			t.Errorf("error %q does not name the guest's kind", err)
 		}
-		if strings.Contains(err.Error(), `TYPE "ct"`) {
+		if strings.Contains(err.Error(), "pvectl exec lxc") {
 			t.Errorf("error %q points at a TYPE this registry does not have", err)
 		}
 		if len(e.fake.Execs) != 0 {

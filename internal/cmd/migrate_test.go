@@ -146,7 +146,7 @@ func TestMigrateRunningLinuxContainerAsksToStop(t *testing.T) {
 	if err == nil {
 		t.Fatal("migrate of a running container: error = nil, want a refusal")
 	}
-	for _, want := range []string{"running", "pvectl stop ct ct-box"} {
+	for _, want := range []string{"running", "pvectl stop lxc 110"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q does not mention %q", err, want)
 		}
@@ -156,7 +156,7 @@ func TestMigrateRunningLinuxContainerAsksToStop(t *testing.T) {
 	}
 }
 
-// TestMigrateStopHintUsesTheKindsTypeName: the hint names "ct" even when
+// TestMigrateStopHintUsesTheKindsTypeName: the hint names "lxc" even when
 // the user reached the container through another alias, so the
 // suggestion is the same short form everywhere.
 func TestMigrateStopHintUsesTheKindsTypeName(t *testing.T) {
@@ -164,8 +164,8 @@ func TestMigrateStopHintUsesTheKindsTypeName(t *testing.T) {
 	addContainer(e, "running")
 
 	err := e.runWith(t, containerRegistry(), "migrate", "linuxcontainer", "ct-box", "--to", "pve2")
-	if err == nil || !strings.Contains(err.Error(), "pvectl stop ct ct-box") {
-		t.Fatalf("error = %v, want a stop hint with TYPE ct", err)
+	if err == nil || !strings.Contains(err.Error(), "pvectl stop lxc 110") {
+		t.Fatalf("error = %v, want a stop hint with TYPE lxc", err)
 	}
 }
 
@@ -177,7 +177,7 @@ func TestMigrateLinuxContainerRejectsOnline(t *testing.T) {
 	if err == nil {
 		t.Fatal("migrate --online of a container: error = nil, want a refusal")
 	}
-	for _, want := range []string{"--online", "pvectl stop ct ct-box"} {
+	for _, want := range []string{"--online", "pvectl stop lxc 110"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q does not mention %q", err, want)
 		}
@@ -214,7 +214,7 @@ func TestMigrateRejectsTypeMismatch(t *testing.T) {
 		if !errors.Is(err, api.ErrNotFound) {
 			t.Fatalf("migrate vm <container>: error = %v, want ErrNotFound", err)
 		}
-		for _, want := range []string{"virtualmachine/ct-box", "LinuxContainer", `TYPE "ct"`} {
+		for _, want := range []string{`virtualmachine "ct-box"`, "LinuxContainer", "pvectl migrate lxc 110"} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("error %q does not mention %q", err, want)
 			}
@@ -245,7 +245,7 @@ func TestMigrateRejectsTypeMismatch(t *testing.T) {
 		if !errors.Is(err, api.ErrNotFound) {
 			t.Fatalf("migrate ct <VM>: error = %v, want ErrNotFound", err)
 		}
-		for _, want := range []string{"linuxcontainer/web-server", "VirtualMachine", `TYPE "vm"`} {
+		for _, want := range []string{`linuxcontainer "web-server"`, "VirtualMachine", "pvectl migrate vm 100"} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("error %q does not mention %q", err, want)
 			}

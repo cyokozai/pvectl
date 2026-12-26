@@ -9,9 +9,12 @@ import (
 
 func newDescribeCmd(f *cliopt.Factory, reg *resource.Registry) *cobra.Command {
 	return &cobra.Command{
-		Use:   "describe TYPE NAME [NAME...]",
+		Use:   "describe TYPE NAME|VMID...",
 		Short: "Show detailed information about resources",
-		Args:  cobra.MinimumNArgs(2),
+		Long:  "Show detailed information about resources.\n\n" + vmidHelp,
+		Example: `  pvectl describe vm web-server
+  pvectl describe vm 120`,
+		Args: cobra.MinimumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			h, err := reg.Lookup(args[0])
 			if err != nil {
@@ -21,12 +24,27 @@ func newDescribeCmd(f *cliopt.Factory, reg *resource.Registry) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			for _, name := range args[1:] {
-				if err := h.Describe(cmd.Context(), client, name, cmd.OutOrStdout()); err != nil {
-					return err
+			switch h := h.(type) {
+			case resource.GuestHandler:
+				for _, f := range findGuests(cmd.Context(), client, reg, h.GuestKind(), args[1:], guestCommand{verb: "describe"}) {
+					if f.err != nil {
+						return f.err
+					}
+					if err := h.Describe(cmd.Context(), client, f.Guest, cmd.OutOrStdout()); err != nil {
+						return err
+					}
 				}
+				return nil
+			case resource.NameReader:
+				for _, name := range args[1:] {
+					if err := h.Describe(cmd.Context(), client, name, cmd.OutOrStdout()); err != nil {
+						return err
+					}
+				}
+				return nil
+			default:
+				return unsupported(h, "describe")
 			}
-			return nil
 		},
 	}
 }

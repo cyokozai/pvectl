@@ -83,10 +83,11 @@ type ApplyResult struct {
 	Warnings []string
 }
 
-// Handler is the read side every resource kind must implement. Kinds
-// that cannot be declared (a node exists whether or not a manifest says
-// so) implement only this; writing verbs come from the optional
-// capability interfaces below (ADR-006).
+// Handler is what every resource kind must implement, with either
+// NameReader or GuestHandler for the verbs that take a NAME. Kinds that
+// cannot be declared (a node exists whether or not a manifest says so)
+// stop there; writing verbs come from the optional capability interfaces
+// below (ADR-006).
 type Handler interface {
 	// GVK is the manifest type identity, e.g.
 	// {Group: "pve.io", Version: "v1alpha1", Kind: "VirtualMachine"}.
@@ -97,9 +98,24 @@ type Handler interface {
 	// Columns describes the table output for this kind.
 	Columns(wide bool) []printer.Column
 
-	Get(ctx context.Context, c api.Client, name string, opts ReadOptions) (printer.Object, error)
 	List(ctx context.Context, c api.Client, opts ReadOptions) ([]printer.Object, error)
+}
+
+// NameReader is implemented by kinds whose objects are found by name
+// alone (Node, Storage).
+type NameReader interface {
+	Get(ctx context.Context, c api.Client, name string, opts ReadOptions) (printer.Object, error)
 	Describe(ctx context.Context, c api.Client, name string, w io.Writer) error
+}
+
+// GuestHandler is implemented by the guest kinds. Guests can share a
+// name, so a command resolves each argument with FindGuest, and the
+// handler acts on the guest that was found.
+type GuestHandler interface {
+	Handler
+	GuestKind() GuestKind
+	Get(ctx context.Context, c api.Client, g *Guest, opts ReadOptions) (printer.Object, error)
+	Describe(ctx context.Context, c api.Client, g *Guest, w io.Writer) error
 }
 
 // MultiGetter is implemented by kinds whose name is not unique in the
@@ -119,15 +135,18 @@ type Applier interface {
 
 // Deleter is implemented by kinds that support "pvectl delete".
 type Deleter interface {
-	Delete(ctx context.Context, c api.Client, name string) error
+	GuestHandler
+	Delete(ctx context.Context, c api.Client, g *Guest) error
 }
 
 // Starter is implemented by kinds that support "pvectl start <kind> <name>".
 type Starter interface {
-	Start(ctx context.Context, c api.Client, name string) error
+	GuestHandler
+	Start(ctx context.Context, c api.Client, g *Guest) error
 }
 
 // Stopper is implemented by kinds that support "pvectl stop <kind> <name>".
 type Stopper interface {
-	Stop(ctx context.Context, c api.Client, name string) error
+	GuestHandler
+	Stop(ctx context.Context, c api.Client, g *Guest) error
 }

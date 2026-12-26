@@ -190,7 +190,7 @@ func TestDetailedStatus(t *testing.T) {
 
 func TestDescribeShowsNetworkDetail(t *testing.T) {
 	var sb strings.Builder
-	if err := NewHandler().Describe(context.Background(), wideFake(), "web", &sb); err != nil {
+	if err := NewHandler().describeNamed(context.Background(), wideFake(), "web", &sb); err != nil {
 		t.Fatal(err)
 	}
 	out := sb.String()
@@ -207,7 +207,7 @@ func TestDescribeShowsNetworkDetail(t *testing.T) {
 	}
 
 	sb.Reset()
-	if err := NewHandler().Describe(context.Background(), wideFake(), "quiet", &sb); err != nil {
+	if err := NewHandler().describeNamed(context.Background(), wideFake(), "quiet", &sb); err != nil {
 		t.Fatal(err)
 	}
 	if out := sb.String(); !strings.Contains(out, "qemu guest agent unavailable") || !strings.Contains(out, "192.0.2.99 (from the config") {

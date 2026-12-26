@@ -16,8 +16,12 @@ pvectl get ct
 pvectl get ct web-01 -o yaml
 pvectl describe ct web-01
 pvectl start ct web-01
+pvectl start ct 201          # vmid で指す
 pvectl delete ct web-01
 ```
+
+数字だけの引数はまず vmid として引き、その vmid のコンテナが無いときだけ名前として引く
+（[README.jp.md](README.jp.md#4-動詞)）。
 
 `delete` は動いているコンテナを消さない（先に止めるよう案内するエラーで終わる）。
 消す前に `pvectl stop ct web-01` で止める。

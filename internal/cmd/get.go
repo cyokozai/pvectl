@@ -3,9 +3,11 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/spf13/cobra"
 
+	"github.com/cyokozai/pvectl/internal/api"
 	"github.com/cyokozai/pvectl/internal/cliopt"
 	"github.com/cyokozai/pvectl/internal/printer"
 	"github.com/cyokozai/pvectl/internal/resource"
@@ -13,10 +15,12 @@ import (
 
 func newGetCmd(f *cliopt.Factory, reg *resource.Registry) *cobra.Command {
 	return &cobra.Command{
-		Use:   "get TYPE [NAME...]",
+		Use:   "get TYPE [NAME|VMID...]",
 		Short: "Display one or many resources",
+		Long:  "Display one or many resources.\n\n" + vmidHelp,
 		Example: `  pvectl get vm
   pvectl get vm web-server -o yaml
+  pvectl get vm 120
   pvectl get vms -o wide`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 0 {
@@ -53,35 +57,55 @@ func newGetCmd(f *cliopt.Factory, reg *resource.Registry) *cobra.Command {
 					return err
 				}
 			} else {
-				// Names are read in parallel (#96) and printed in the
-				// order given; the first failing name, in that order,
-				// fails the command as before.
-				//
-				// A kind whose names repeat across nodes (Storage) returns
-				// every object with the name; they print in its order.
-				names := args[1:]
-				found := make([][]printer.Object, len(names))
-				errs := make([]error, len(names))
-				multi, isMulti := h.(resource.MultiGetter)
-				resource.ForEach(cmd.Context(), len(names), opts.Concurrency, func(ctx context.Context, i int) {
-					if isMulti {
-						found[i], errs[i] = multi.GetAll(ctx, client, names[i], opts)
-						return
-					}
-					var obj printer.Object
-					obj, errs[i] = h.Get(ctx, client, names[i], opts)
-					found[i] = []printer.Object{obj}
-				})
-				for _, err := range errs {
-					if err != nil {
-						return err
-					}
-				}
-				for _, group := range found {
-					objs = append(objs, group...)
+				objs, err = getNamed(cmd.Context(), client, reg, h, args[1:], opts)
+				if err != nil {
+					return err
 				}
 			}
 			return printer.Print(cmd.OutOrStdout(), format, objs, h.Columns(format == printer.FormatWide))
 		},
+	}
+}
+
+// getNamed reads the objects the arguments name, in parallel (#96), in
+// the order given. The first argument that fails, in that order, fails
+// the command.
+func getNamed(ctx context.Context, c api.Client, reg *resource.Registry, h resource.Handler, args []string, opts resource.ReadOptions) ([]printer.Object, error) {
+	read := func(n int, get func(ctx context.Context, i int) ([]printer.Object, error)) ([]printer.Object, error) {
+		found := make([][]printer.Object, n)
+		errs := make([]error, n)
+		resource.ForEach(ctx, n, opts.Concurrency, func(ctx context.Context, i int) {
+			found[i], errs[i] = get(ctx, i)
+		})
+		for _, err := range errs {
+			if err != nil {
+				return nil, err
+			}
+		}
+		return slices.Concat(found...), nil
+	}
+	switch h := h.(type) {
+	case resource.GuestHandler:
+		guests := findGuests(ctx, c, reg, h.GuestKind(), args, guestCommand{verb: "get"})
+		return read(len(guests), func(ctx context.Context, i int) ([]printer.Object, error) {
+			if guests[i].err != nil {
+				return nil, guests[i].err
+			}
+			obj, err := h.Get(ctx, c, guests[i].Guest, opts)
+			return []printer.Object{obj}, err
+		})
+	case resource.MultiGetter:
+		// A name that repeats across nodes (Storage) gives every object
+		// with it.
+		return read(len(args), func(ctx context.Context, i int) ([]printer.Object, error) {
+			return h.GetAll(ctx, c, args[i], opts)
+		})
+	case resource.NameReader:
+		return read(len(args), func(ctx context.Context, i int) ([]printer.Object, error) {
+			obj, err := h.Get(ctx, c, args[i], opts)
+			return []printer.Object{obj}, err
+		})
+	default:
+		return nil, unsupported(h, "get")
 	}
 }
