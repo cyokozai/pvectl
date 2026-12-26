@@ -129,6 +129,8 @@ func TestLaterGuestChangedMeanwhile(t *testing.T) {
 		}
 		staleRow := g.guest(130, "other", "stopped", 1, 512)
 		staleRow.ClusterName = "b"
+		staleNameless := g.guest(130, "", "stopped", 1, 512)
+		staleNameless.ClusterName = "b"
 		// On no node and in no list: what pvectl sees of a deleted guest.
 		gone := g.guest(130, "b", "stopped", 1, 512)
 		gone.Unlisted, gone.Node = true, "nowhere"
@@ -136,6 +138,7 @@ func TestLaterGuestChangedMeanwhile(t *testing.T) {
 			for what, now := range map[string]pvefake.Guest{
 				"another name":                       g.guest(130, "other", "stopped", 1, 512),
 				"another name, old one still listed": staleRow,
+				"no name, old one still listed":      staleNameless,
 				"another kind":                       other.guest(130, "b", "stopped", 1, 512),
 				"gone":                               gone,
 			} {

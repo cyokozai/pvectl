@@ -210,7 +210,7 @@ func (h *Handler) Delete(ctx context.Context, c api.Client, g *resource.Guest) e
 		return err
 	}
 	if status == "running" {
-		return fmt.Errorf("linuxcontainer %s is running — stop it first (pvectl stop lxc %s)", g, g.Arg())
+		return fmt.Errorf("linuxcontainer %s is running — stop it first (pvectl stop lxc %d)", g, g.VMID)
 	}
 	return c.DeleteGuest(ctx, ref)
 }

@@ -222,8 +222,11 @@ virtualmachine/web (vmid 140) stopped
 
 Names and vmids can be mixed, and a guest given twice counts once. An argument
 that is only digits is taken as a vmid first, and as a name only when no guest
-of that `TYPE` has the vmid. In a manifest, `metadata.name` is always a name;
-pin a vmid there with `spec.vmid`.
+of that `TYPE` has the vmid; the result line then shows the vmid it reached.
+Each guest after the first is looked up again just before its turn, and the
+command stops if its vmid now belongs to a guest of another name or kind.
+In a manifest, `metadata.name` is always a name; pin a vmid there with
+`spec.vmid`.
 
 Global flags, accepted by every verb:
 
@@ -252,7 +255,7 @@ pvectl delete -f vm.yaml
 
 `delete` does not stop a running guest. It reads the power state from
 `status/current` and, if the guest is running, exits with an error that says to
-stop it first (`pvectl stop vm web-server`) instead of passing on Proxmox's
+stop it first (`pvectl stop vm 120`) instead of passing on Proxmox's
 bare 500.
 
 ### What `get` reads, per output format

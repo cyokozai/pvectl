@@ -48,7 +48,7 @@ one-off operation, so it leaves no trace in any manifest.`,
 
 			run := guestCommand{verb: "migrate", tail: " --to " + target}
 			if online {
-				run.tail += " --online"
+				run.vmTail = " --online"
 			}
 			client, err := f.Client(cmd.Context())
 			if err != nil {
@@ -92,7 +92,7 @@ one-off operation, so it leaves no trace in any manifest.`,
 // whatever alias the user typed. guest is the row the argument resolved
 // to, so its status is as fresh as the resolution.
 func checkContainerMigratable(guest *resource.Guest, online bool) error {
-	stopHint := fmt.Sprintf("stop it first with `pvectl stop %s %s`, then migrate it offline", resource.LinuxContainer.Arg, guest.Arg())
+	stopHint := fmt.Sprintf("stop it first with `pvectl stop %s %d`, then migrate it offline", resource.LinuxContainer.Arg, guest.VMID)
 	if online {
 		return fmt.Errorf("%s is an LXC container and cannot be live-migrated (--online); %s", guest, stopHint)
 	}

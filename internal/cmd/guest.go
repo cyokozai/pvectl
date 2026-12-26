@@ -19,27 +19,40 @@ the vmid. Use the vmid when several guests share a name.`
 // guestCommand is the command line being run, less TYPE and NAME, for
 // the errors that suggest the same command with another guest.
 type guestCommand struct {
-	verb string
-	tail string // what follows NAME, with its leading space
+	verb   string
+	tail   string // what follows NAME, with its leading space
+	vmOnly bool   // containers cannot do it
+	vmTail string // follows tail for a VM: what containers cannot do
 }
 
-func (g guestCommand) with(kind resource.GuestKind, arg any) string {
-	return fmt.Sprintf("pvectl %s %s %v%s", g.verb, kind.Arg, arg, g.tail)
+// with returns the command for the guest of kind with that vmid, or ""
+// if it could only fail. It never takes a name: a name that is a number
+// would reach the guest with that vmid instead.
+func (g guestCommand) with(kind resource.GuestKind, vmid int) string {
+	tail := g.tail
+	if kind == resource.VirtualMachine {
+		tail += g.vmTail
+	} else if g.vmOnly {
+		return ""
+	}
+	return fmt.Sprintf("pvectl %s %s %d%s", g.verb, kind.Arg, vmid, tail)
 }
 
 // findGuest is resource.FindGuest with an error that ends in a command
-// the user can run.
+// the user can run, if there is one.
 func findGuest(ctx context.Context, c api.Client, reg *resource.Registry, kind resource.GuestKind, arg resource.GuestArg, run guestCommand) (*resource.Guest, error) {
 	g, err := resource.FindGuest(ctx, c, kind, arg)
 	if ambiguous, ok := errors.AsType[*resource.AmbiguousGuestError](err); ok {
-		return nil, fmt.Errorf("%w; name one by its vmid, for example: %s",
-			err, run.with(kind, ambiguous.Guests[0].VMID))
+		if hint := run.with(kind, ambiguous.Guests[0].VMID); hint != "" {
+			return nil, fmt.Errorf("%w; name one by its vmid, for example: %s", err, hint)
+		}
 	}
 	if missing, ok := errors.AsType[*resource.GuestNotFoundError](err); ok && missing.Other != nil {
 		// Suggest only a TYPE this registry has.
 		if other, ok := resource.GuestKindOf(missing.Other.Type); ok {
-			if _, lookupErr := reg.Lookup(other.Arg); lookupErr == nil {
-				return nil, fmt.Errorf("%w; use: %s", err, run.with(other, missing.Arg))
+			hint := run.with(other, missing.Other.VMID)
+			if _, lookupErr := reg.Lookup(other.Arg); lookupErr == nil && hint != "" {
+				return nil, fmt.Errorf("%w; use: %s", err, hint)
 			}
 		}
 	}
@@ -79,17 +92,22 @@ func findGuests(ctx context.Context, c api.Client, reg *resource.Registry, kind 
 
 // forEachGuest runs act on every guest args name and prints one result
 // line each. It stops at the first failure, so the arguments before one
-// that does not resolve are still acted on.
+// that does not resolve are still acted on. Acting on one guest can take
+// minutes, so each later guest is looked up again before its turn.
 func forEachGuest(cmd *cobra.Command, c api.Client, reg *resource.Registry, h resource.GuestHandler, args []string, verb, done string,
 	act func(context.Context, api.Client, *resource.Guest) error) error {
-	for _, f := range findGuests(cmd.Context(), c, reg, h.GuestKind(), args, guestCommand{verb: verb}) {
-		if f.err != nil {
-			return f.err
+	for i, f := range findGuests(cmd.Context(), c, reg, h.GuestKind(), args, guestCommand{verb: verb}) {
+		guest, err := f.Guest, f.err
+		if err == nil && i > 0 {
+			guest, err = resource.RefreshGuest(cmd.Context(), c, h.GuestKind(), guest)
 		}
-		if err := act(cmd.Context(), c, f.Guest); err != nil {
+		if err != nil {
 			return err
 		}
-		fmt.Fprintf(cmd.OutOrStdout(), "%s %s\n", resourceID(h, f.Label()), done)
+		if err := act(cmd.Context(), c, guest); err != nil {
+			return err
+		}
+		fmt.Fprintf(cmd.OutOrStdout(), "%s %s\n", resourceID(h, guest.Label()), done)
 	}
 	return nil
 }

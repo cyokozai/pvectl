@@ -217,6 +217,8 @@ virtualmachine/web (vmid 140) stopped
 
 名前と vmid は混ぜてよく、同じゲストを 2 回指しても 1 回として扱う。数字だけの引数は
 まず vmid として引き、その `TYPE` にその vmid のゲストが無いときだけ名前として引く。
+このとき結果の行には、届いたゲストの vmid が出る。2 つ目以降のゲストは操作の直前に
+引き直し、その vmid が別の名前か別の種類のゲストに変わっていれば、そこで止まる。
 マニフェストの `metadata.name` は常に名前である。vmid を固定するには `spec.vmid` を使う。
 
 すべての動詞が受け付けるグローバルフラグ:
@@ -246,7 +248,7 @@ pvectl delete -f vm.yaml
 
 `delete` は動いているゲストを止めない。電源状態を `status/current` から読み、
 動いていれば Proxmox の 500 をそのまま出す代わりに、先に止めるよう案内する
-エラー（`pvectl stop vm web-server`）で終わる。
+エラー（`pvectl stop vm 120`）で終わる。
 
 ### `get` が出力の形式ごとに読むもの
 

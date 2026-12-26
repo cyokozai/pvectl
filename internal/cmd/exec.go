@@ -25,7 +25,7 @@ qemu-guest-agent.
 
 TYPE picks the kind of guest, and NAME is looked up among guests of that
 kind only: a VM and an LXC container may share a name, and a guest of
-another kind is refused with the TYPE that reaches it.
+another kind is refused.
 
 ` + vmidHelp + `
 
@@ -69,7 +69,7 @@ about "I ran this once" is a desired state to converge on.`,
 				return err
 			}
 			guest, err := findGuest(cmd.Context(), client, reg, gh.GuestKind(), resource.ParseGuestArg(args[1]),
-				guestCommand{verb: "exec", tail: " -- COMMAND"})
+				guestCommand{verb: "exec", tail: " -- COMMAND", vmOnly: true})
 			if err != nil {
 				return err
 			}

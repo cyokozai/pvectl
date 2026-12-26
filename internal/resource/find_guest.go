@@ -20,13 +20,14 @@ type GuestKind struct {
 	Type string // "qemu" | "lxc", as the guest lists report it
 	Arg  string // the TYPE that pvectl's hints suggest
 
-	nameKey string // the config key that holds the guest's name
+	nameKey     string // the config key that holds the guest's name
+	placeholder string // the name listed until the config is read (#127)
 }
 
 // The guest kinds.
 var (
-	VirtualMachine = GuestKind{Kind: "VirtualMachine", Type: "qemu", Arg: "vm", nameKey: "name"}
-	LinuxContainer = GuestKind{Kind: "LinuxContainer", Type: "lxc", Arg: "lxc", nameKey: "hostname"}
+	VirtualMachine = GuestKind{Kind: "VirtualMachine", Type: "qemu", Arg: "vm", nameKey: "name", placeholder: "VM %d"}
+	LinuxContainer = GuestKind{Kind: "LinuxContainer", Type: "lxc", Arg: "lxc", nameKey: "hostname", placeholder: "CT%d"}
 )
 
 // GuestKindOf returns the kind of a guest type.
@@ -40,6 +41,11 @@ func GuestKindOf(guestType string) (GuestKind, bool) {
 }
 
 func (k GuestKind) id() string { return strings.ToLower(k.Kind) }
+
+// unnamed reports a row that does not carry the guest's own name.
+func (k GuestKind) unnamed(g *api.GuestSummary) bool {
+	return g.Name == "" || g.Name == fmt.Sprintf(k.placeholder, g.VMID)
+}
 
 // GuestArg says which guest is meant. Build one with GuestNamed or
 // ParseGuestArg: only what a user types can be a vmid.
@@ -64,17 +70,9 @@ func ParseGuestArg(arg string) GuestArg {
 // Guest is a guest that FindGuest resolved.
 type Guest struct {
 	api.GuestSummary
-	// ByVMID: the user gave the vmid. Messages then carry it, because
-	// the name alone may be shared.
-	ByVMID bool
-}
-
-// Arg is the command line argument that reaches the guest again.
-func (g *Guest) Arg() string {
-	if g.ByVMID {
-		return strconv.Itoa(g.VMID)
-	}
-	return g.Name
+	// ByNumber: the user gave a number, which was the vmid or else the
+	// name. Messages then carry the vmid, to say which guest it reached.
+	ByNumber bool
 }
 
 // Label names the guest in results: web, or web (vmid 140).
@@ -84,7 +82,7 @@ func (g *Guest) Label() string { return g.label(g.displayName()) }
 func (g *Guest) String() string { return g.label(strconv.Quote(g.displayName())) }
 
 func (g *Guest) label(name string) string {
-	if g.ByVMID {
+	if g.ByNumber {
 		return fmt.Sprintf("%s (vmid %d)", name, g.VMID)
 	}
 	return name
@@ -176,11 +174,11 @@ func FindGuest(ctx context.Context, c api.Client, kind GuestKind, arg GuestArg) 
 			owner = withVMID(fresh, arg.vmid)
 		}
 		if owner != nil && owner.Type == kind.Type {
-			g := &Guest{GuestSummary: *owner, ByVMID: true}
-			if g.Name == "" {
+			g := &Guest{GuestSummary: *owner, ByNumber: true}
+			if kind.unnamed(owner) {
 				// The name is only printed, so a failed read is no reason
 				// to refuse the command.
-				if named, err := NameFromConfig(ctx, c, kind, owner, arg.name); err == nil {
+				if named, err := readName(ctx, c, kind, owner); err == nil {
 					g.GuestSummary = *named
 				} else {
 					log.Logf(verbose.LevelResolve, "vmid %d: name not read: %v", g.VMID, err)
@@ -225,11 +223,43 @@ func FindGuest(ctx context.Context, c api.Client, kind GuestKind, arg GuestArg) 
 	case 1:
 		log.Logf(verbose.LevelResolve, "resolved %s %q to vmid %d on node %s",
 			kind.id(), arg.name, matches[0].VMID, matches[0].Node)
-		return &Guest{GuestSummary: matches[0]}, nil
+		return &Guest{GuestSummary: matches[0], ByNumber: arg.vmid > 0}, nil
 	default:
 		slices.SortFunc(matches, func(a, b api.GuestSummary) int { return cmp.Compare(a.VMID, b.VMID) })
 		return nil, &AmbiguousGuestError{Kind: kind, Name: arg.name, Guests: matches}
 	}
+}
+
+// RefreshGuest looks a resolved guest up again by its vmid, for a command
+// that has worked on other guests since. It returns the guest where it is
+// now, and an error if the vmid no longer belongs to the same name and
+// kind. The name is read from the config: the cluster list can go on
+// showing the name of a deleted guest whose vmid was reused.
+func RefreshGuest(ctx context.Context, c api.Client, kind GuestKind, g *Guest) (*Guest, error) {
+	listed, err := c.ListGuests(ctx)
+	if err != nil {
+		return nil, err
+	}
+	now := withVMID(listed, g.VMID)
+	if now == nil {
+		fresh, err := api.GuestsOnNodes(ctx, c, kind.Type)
+		if err != nil {
+			return nil, fmt.Errorf("looking up vmid %d again: %w", g.VMID, err)
+		}
+		now = withVMID(fresh, g.VMID)
+	}
+	if now != nil && now.Type == kind.Type {
+		now.Name = "" // what is left if the config has no name
+		if now, err = readName(ctx, c, kind, now); err != nil {
+			return nil, err
+		}
+		if now.Name == g.Name || kind.unnamed(now) && kind.unnamed(&g.GuestSummary) {
+			now.Name = g.Name
+			return &Guest{GuestSummary: *now, ByNumber: g.ByNumber}, nil
+		}
+	}
+	return nil, fmt.Errorf("vmid %d is no longer %s %q: it changed after pvectl looked it up, so nothing was done to it",
+		g.VMID, kind.id(), g.displayName())
 }
 
 // FindManifestGuest is FindGuest for a name a manifest declares, where
@@ -289,6 +319,11 @@ func NameFromConfig(ctx context.Context, c api.Client, kind GuestKind, owner *ap
 	if owner.Name == want || owner.Type != kind.Type {
 		return owner, nil
 	}
+	return readName(ctx, c, kind, owner)
+}
+
+// readName returns owner under the name its config has, if it has one.
+func readName(ctx context.Context, c api.Client, kind GuestKind, owner *api.GuestSummary) (*api.GuestSummary, error) {
 	read := c.QemuConfig
 	if kind.Type == LinuxContainer.Type {
 		read = c.LxcConfig
