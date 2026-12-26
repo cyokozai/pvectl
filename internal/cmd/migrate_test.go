@@ -214,7 +214,7 @@ func TestMigrateRejectsTypeMismatch(t *testing.T) {
 		if !errors.Is(err, api.ErrNotFound) {
 			t.Fatalf("migrate vm <container>: error = %v, want ErrNotFound", err)
 		}
-		for _, want := range []string{`virtualmachine "ct-box"`, "LinuxContainer", "pvectl migrate lxc 110"} {
+		for _, want := range []string{`virtualmachine "ct-box"`, "LinuxContainer", "pvectl --config " + e.configPath + " migrate lxc 110"} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("error %q does not mention %q", err, want)
 			}
@@ -245,7 +245,7 @@ func TestMigrateRejectsTypeMismatch(t *testing.T) {
 		if !errors.Is(err, api.ErrNotFound) {
 			t.Fatalf("migrate ct <VM>: error = %v, want ErrNotFound", err)
 		}
-		for _, want := range []string{`linuxcontainer "web-server"`, "VirtualMachine", "pvectl migrate vm 100"} {
+		for _, want := range []string{`linuxcontainer "web-server"`, "VirtualMachine", "pvectl --config " + e.configPath + " migrate vm 100"} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("error %q does not mention %q", err, want)
 			}

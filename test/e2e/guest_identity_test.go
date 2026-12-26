@@ -13,7 +13,7 @@ import (
 	"github.com/cyokozai/pvectl/test/pvefake"
 )
 
-var rxHint = regexp.MustCompile("pvectl( --[a-z]+ ('[^']*'|[^ '])+)* [a-z]+ (vm|lxc) [^`);]+")
+var rxHint = regexp.MustCompile("pvectl( --[a-z]+ ('[^']*'|\\\\'|[^ '])+)* [a-z]+ (vm|lxc) [^`);]+")
 
 // runHint runs the command that an error suggests, as a user would.
 func runHint(t *testing.T, e *env, err error) {

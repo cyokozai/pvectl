@@ -28,7 +28,7 @@ func newStartCmd(f *cliopt.Factory, reg *resource.Registry) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return forEachGuest(cmd, client, reg, starter, args[1:], "start", "started", starter.Start)
+			return forEachGuest(cmd, f, client, reg, targetsOf(starter, args[1:], resource.NumberOnly, starter.Start), "start", "started")
 		},
 	}
 }
@@ -54,7 +54,7 @@ func newStopCmd(f *cliopt.Factory, reg *resource.Registry) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return forEachGuest(cmd, client, reg, stopper, args[1:], "stop", "stopped", stopper.Stop)
+			return forEachGuest(cmd, f, client, reg, targetsOf(stopper, args[1:], resource.NumberOnly, stopper.Stop), "stop", "stopped")
 		},
 	}
 }

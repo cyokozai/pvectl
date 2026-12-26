@@ -9,14 +9,23 @@ import (
 	"github.com/cyokozai/pvectl/internal/api/apitest"
 )
 
-// Only a vmid as Proxmox VE writes it is one; the rest are names.
+// Only a vmid as Proxmox VE writes it is one. Other digits are kept apart
+// from names, so that a command that acts on the guest can refuse them.
 func TestParseGuestArg(t *testing.T) {
-	for arg, vmid := range map[string]int{
-		"120": 120, "web": 0, "120a": 0, "0120": 0, "+120": 0, "-120": 0, "0": 0, "": 0,
-		"99999999999999999999": 0,
+	for arg, want := range map[string]GuestArg{
+		"120":                  {vmid: 120, digits: true},
+		"0120":                 {digits: true},
+		"0":                    {digits: true},
+		"99999999999999999999": {digits: true},
+		"web":                  {},
+		"120a":                 {},
+		"+120":                 {},
+		"-120":                 {},
+		"":                     {},
 	} {
-		if got := ParseGuestArg(arg, NumberOrName); got != (GuestArg{name: arg, vmid: vmid}) {
-			t.Errorf("ParseGuestArg(%q) = %+v, want vmid %d", arg, got, vmid)
+		want.name = arg
+		if got := ParseGuestArg(arg, NumberOrName); got != want {
+			t.Errorf("ParseGuestArg(%q) = %+v, want %+v", arg, got, want)
 		}
 	}
 }

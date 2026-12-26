@@ -69,7 +69,7 @@ about "I ran this once" is a desired state to converge on.`,
 				return err
 			}
 			guest, err := findGuest(cmd.Context(), client, reg, gh.GuestKind(), resource.ParseGuestArg(args[1], resource.NumberOnly),
-				guestCommand{verb: "exec", tail: " -- COMMAND", vmOnly: true})
+				guestCommand{f: f, verb: "exec", tail: []string{"--", "COMMAND"}, vmOnly: true})
 			if err != nil {
 				return err
 			}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/cyokozai/pvectl/internal/api"
@@ -207,8 +208,11 @@ func isTaskTimeout(err error) bool {
 
 func (h *Handler) applyUpdate(ctx context.Context, c api.Client, name string, spec *Spec, ref *api.GuestRef, opts resource.ApplyOptions) (*resource.ApplyResult, error) {
 	if ref.Node != spec.TargetNode {
-		return nil, fmt.Errorf("linuxcontainer %q exists on node %q but the manifest declares %q; apply does not migrate (use pvectl migrate ct)",
-			name, ref.Node, spec.TargetNode)
+		return nil, &resource.SuggestionError{
+			Problem: fmt.Sprintf("linuxcontainer %q exists on node %q but the manifest declares %q; apply does not migrate, so move it first",
+				name, ref.Node, spec.TargetNode),
+			Args: []string{"migrate", resource.LinuxContainer.Arg, strconv.Itoa(ref.VMID), "--to", spec.TargetNode},
+		}
 	}
 
 	// The cluster row carries the pool, which GuestRef does not know.

@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/cyokozai/pvectl/internal/api"
+	"github.com/cyokozai/pvectl/internal/cliopt"
 	"github.com/cyokozai/pvectl/internal/resource"
 )
 
@@ -18,30 +20,53 @@ taken as a vmid first, and as a name only when no guest of that TYPE has
 the vmid. Use the vmid when several guests share a name.`
 
 // vmidOnlyHelp is vmidHelp for the commands that act on a guest.
-const vmidOnlyHelp = `A VM or an LXC container is given by its name or its vmid. A number is
-always a vmid here, never a name. Use the vmid when several guests share
-a name.`
+const vmidOnlyHelp = `A VM or an LXC container is given by its name or its vmid. An argument of
+digits only is always a vmid here, never a name. Use the vmid when several
+guests share a name.`
 
 // guestCommand is the command line being run, less TYPE and NAME, for
 // the errors that suggest the same command with another guest.
 type guestCommand struct {
+	f      *cliopt.Factory // for the global flags
 	verb   string
-	tail   string // what follows NAME, with its leading space
-	vmOnly bool   // containers cannot do it
-	vmTail string // follows tail for a VM: what containers cannot do
+	tail   []string // what follows NAME
+	vmOnly bool     // containers cannot do it
+	vmTail []string // follows tail for a VM: what containers cannot do
 }
 
 // with returns the command for the guest of kind with that vmid, or ""
 // if it could only fail. It never takes a name: a name that is a number
 // would reach the guest with that vmid instead.
 func (g guestCommand) with(kind resource.GuestKind, vmid int) string {
-	tail := g.tail
+	var vmTail []string
 	if kind == resource.VirtualMachine {
-		tail += g.vmTail
+		vmTail = g.vmTail
 	} else if g.vmOnly {
 		return ""
 	}
-	return fmt.Sprintf("pvectl %s %s %d%s", g.verb, kind.Arg, vmid, tail)
+	return resource.CommandLine(globalArgs(g.f), []string{g.verb, kind.Arg, strconv.Itoa(vmid)}, g.tail, vmTail)
+}
+
+// globalArgs are the flags the user gave that choose the cluster. Every
+// command that pvectl suggests repeats them. PVECTL_* variables need no
+// mention: they still hold in the shell the command is pasted into.
+func globalArgs(f *cliopt.Factory) []string {
+	var args []string
+	if f.ConfigPath != "" {
+		args = append(args, "--config", f.ConfigPath)
+	}
+	if f.ContextName != "" {
+		args = append(args, "--context", f.ContextName)
+	}
+	return args
+}
+
+// withGlobalArgs completes the command that a handler's error suggests.
+func withGlobalArgs(f *cliopt.Factory, err error) error {
+	if s, ok := errors.AsType[*resource.SuggestionError](err); ok {
+		s.Global = globalArgs(f)
+	}
+	return err
 }
 
 // findGuest is resource.FindGuest with an error that ends in a command
@@ -80,22 +105,43 @@ func findGuest(ctx context.Context, c api.Client, reg *resource.Registry, kind r
 	return g, err
 }
 
-// foundGuest is what one or more arguments resolved to.
+// guestAction is what a command does to a guest.
+type guestAction func(context.Context, api.Client, *resource.Guest) error
+
+// guestTarget is a guest that an argument or a manifest names.
+type guestTarget struct {
+	h   resource.GuestHandler
+	arg resource.GuestArg
+	act guestAction // nil for the commands that only read
+}
+
+// targetsOf are the guests that the arguments after TYPE name.
+func targetsOf(h resource.GuestHandler, args []string, rule resource.NumberRule, act guestAction) []guestTarget {
+	targets := make([]guestTarget, len(args))
+	for i, arg := range args {
+		targets[i] = guestTarget{h: h, arg: resource.ParseGuestArg(arg, rule), act: act}
+	}
+	return targets
+}
+
+// foundGuest is what one or more targets resolved to.
 type foundGuest struct {
+	guestTarget
 	*resource.Guest
 	err error
 }
 
-// findGuests resolves the arguments of a command, in order, with a guest
+// findGuests resolves the targets of a command, in order, with a guest
 // given twice kept once.
 //
-// All of them are resolved before the command acts on any: after
-// "delete vm web" has removed vmid 120, a later 120 would no longer be
-// found, though it means the same guest.
-func findGuests(ctx context.Context, c api.Client, reg *resource.Registry, kind resource.GuestKind, args []string, rule resource.NumberRule, run guestCommand) []foundGuest {
-	all := make([]foundGuest, len(args))
-	resource.ForEach(ctx, len(args), 0, func(ctx context.Context, i int) {
-		all[i].Guest, all[i].err = findGuest(ctx, c, reg, kind, resource.ParseGuestArg(args[i], rule), run)
+// All of them are resolved before the command acts on any: once "delete
+// vm web 120" has removed web (vmid 120), 120 would no longer be found,
+// and of two guests named web the one left would look like the only one.
+func findGuests(ctx context.Context, c api.Client, reg *resource.Registry, targets []guestTarget, run guestCommand) []foundGuest {
+	all := make([]foundGuest, len(targets))
+	resource.ForEach(ctx, len(targets), 0, func(ctx context.Context, i int) {
+		all[i].guestTarget = targets[i]
+		all[i].Guest, all[i].err = findGuest(ctx, c, reg, targets[i].h.GuestKind(), targets[i].arg, run)
 	})
 	seen := map[int]bool{}
 	var found []foundGuest
@@ -111,24 +157,29 @@ func findGuests(ctx context.Context, c api.Client, reg *resource.Registry, kind 
 	return found
 }
 
-// forEachGuest runs act on every guest args name and prints one result
-// line each. It stops at the first failure, so the arguments before one
-// that does not resolve are still acted on. Acting on one guest can take
-// minutes, so each later guest is looked up again before its turn.
-func forEachGuest(cmd *cobra.Command, c api.Client, reg *resource.Registry, h resource.GuestHandler, args []string, verb, done string,
-	act func(context.Context, api.Client, *resource.Guest) error) error {
-	for i, f := range findGuests(cmd.Context(), c, reg, h.GuestKind(), args, resource.NumberOnly, guestCommand{verb: verb}) {
-		guest, err := f.Guest, f.err
-		if err == nil && i > 0 {
-			guest, err = resource.RefreshGuest(cmd.Context(), c, h.GuestKind(), guest)
+// forEachGuest acts on every target and prints one result line each. It
+// does nothing if any target does not resolve, and stops at the first
+// action that fails. Acting on one guest can take minutes, so each later
+// guest is looked up again before its turn.
+func forEachGuest(cmd *cobra.Command, f *cliopt.Factory, c api.Client, reg *resource.Registry, targets []guestTarget, verb, done string) error {
+	found := findGuests(cmd.Context(), c, reg, targets, guestCommand{f: f, verb: verb})
+	for _, t := range found {
+		if t.err != nil {
+			return t.err
 		}
-		if err != nil {
-			return err
+	}
+	for i, t := range found {
+		guest := t.Guest
+		if i > 0 {
+			var err error
+			if guest, err = resource.RefreshGuest(cmd.Context(), c, t.h.GuestKind(), guest); err != nil {
+				return err
+			}
 		}
-		if err := act(cmd.Context(), c, guest); err != nil {
-			return err
+		if err := t.act(cmd.Context(), c, guest); err != nil {
+			return withGlobalArgs(f, err)
 		}
-		fmt.Fprintf(cmd.OutOrStdout(), "%s %s\n", resourceID(h, guest.Label()), done)
+		fmt.Fprintf(cmd.OutOrStdout(), "%s %s\n", resourceID(t.h, guest.Label()), done)
 	}
 	return nil
 }

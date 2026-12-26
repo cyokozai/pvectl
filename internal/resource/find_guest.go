@@ -51,7 +51,8 @@ func (k GuestKind) unnamed(g *api.GuestSummary) bool {
 // GuestDeclared or ParseGuestArg: only what a user types can be a vmid.
 type GuestArg struct {
 	name     string
-	vmid     int // 0: a name only
+	vmid     int  // 0: a name only
+	digits   bool // typed as digits only, a vmid or not
 	rule     NumberRule
 	declared *int // the vmid that the guest of that name must have
 }
@@ -62,8 +63,9 @@ type NumberRule int
 const (
 	// NumberOrName takes it for a name. It is for commands that only read.
 	NumberOrName NumberRule = iota
-	// NumberOnly refuses it. It is for commands that act on the guest:
-	// the guest with that name is seldom the one that was meant.
+	// NumberOnly refuses it, and with it any other argument of digits
+	// only ("0120") and an empty one. It is for commands that act on the
+	// guest: the guest with that name is seldom the one that was meant.
 	NumberOnly
 )
 
@@ -77,7 +79,7 @@ func GuestDeclared(name string, vmid *int) GuestArg { return GuestArg{name: name
 // ParseGuestArg reads a command line argument. A decimal number is the
 // vmid of a guest; rule says what it is if no guest has that vmid (#158).
 func ParseGuestArg(arg string, rule NumberRule) GuestArg {
-	a := GuestArg{name: arg, rule: rule}
+	a := GuestArg{name: arg, rule: rule, digits: arg != "" && strings.Trim(arg, "0123456789") == ""}
 	if n, err := strconv.Atoi(arg); err == nil && n > 0 && strconv.Itoa(n) == arg {
 		a.vmid = n
 	}
@@ -144,7 +146,7 @@ type GuestNotFoundError struct {
 	Arg string
 	// Other is a guest of another kind that Arg does match, if any.
 	Other *api.GuestSummary
-	// Named are the guests of Kind that have the number Arg as their
+	// Named are the guests of Kind that have the digits Arg as their
 	// name, by vmid, where NumberOnly kept it from meaning them.
 	Named []api.GuestSummary
 
@@ -155,7 +157,10 @@ func (e *GuestNotFoundError) Error() string {
 	msg := fmt.Sprintf("%s %q: %v", e.Kind.id(), e.Arg, api.ErrNotFound)
 	if len(e.Named) > 0 {
 		noVMID := fmt.Sprintf("no %s has vmid %d", e.Kind.Kind, e.arg.vmid)
-		if e.Other != nil {
+		switch {
+		case e.arg.vmid == 0:
+			noVMID = fmt.Sprintf("%q is not a valid vmid", e.Arg)
+		case e.Other != nil:
 			noVMID = fmt.Sprintf("vmid %d is a %s", e.Other.VMID, kindName(e.Other))
 		}
 		are := "is"
@@ -166,8 +171,11 @@ func (e *GuestNotFoundError) Error() string {
 			vmids(e.Named, func(g api.GuestSummary) string { return strconv.Itoa(g.VMID) }), are, e.Arg)
 	}
 	if e.Other == nil {
-		if e.arg.vmid > 0 {
+		switch {
+		case e.arg.vmid > 0:
 			msg += " (no guest has that vmid or that name)"
+		case e.arg.digits && e.arg.rule == NumberOnly:
+			msg += fmt.Sprintf(" (%q is not a valid vmid)", e.Arg)
 		}
 		return msg
 	}
@@ -196,6 +204,10 @@ func (e *GuestNotFoundError) Unwrap() error { return api.ErrNotFound }
 // number reads the nodes' lists before it is taken for a name: acting on
 // the guest named 120 while vmid 120 exists would hit the wrong guest.
 func FindGuest(ctx context.Context, c api.Client, kind GuestKind, arg GuestArg) (*Guest, error) {
+	if arg.name == "" && arg.rule == NumberOnly {
+		// It would match a guest that is still listed without a name.
+		return nil, &GuestNotFoundError{Kind: kind, arg: arg}
+	}
 	log := verbose.FromContext(ctx)
 	listed, err := c.ListGuests(ctx)
 	if err != nil {
@@ -270,7 +282,7 @@ func FindGuest(ctx context.Context, c api.Client, kind GuestKind, arg GuestArg) 
 		}
 	}
 	slices.SortFunc(matches, func(a, b api.GuestSummary) int { return cmp.Compare(a.VMID, b.VMID) })
-	if arg.vmid > 0 && arg.rule == NumberOnly && len(matches) > 0 {
+	if arg.digits && arg.rule == NumberOnly && len(matches) > 0 {
 		if other != nil && other.VMID != arg.vmid {
 			other = nil // the other kind's guest of that name is no better match
 		}
