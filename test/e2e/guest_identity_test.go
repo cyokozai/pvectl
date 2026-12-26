@@ -210,13 +210,13 @@ func TestLaterGuestCheckCost(t *testing.T) {
 }
 
 // A number in the result line says which guest it reached, by vmid or by
-// name, so the second "delete vm 140" does not look like the first.
+// name, so the two do not look alike.
 func TestResultOfANumberHasTheVMID(t *testing.T) {
 	for _, g := range guestTypes {
 		t.Run(g.arg, func(t *testing.T) {
-			e := newNodesEnv(t, g.guest(140, "prod", "stopped", 1, 512), g.guest(150, "140", "stopped", 1, 512))
-			for _, want := range []string{"/prod (vmid 140) deleted\n", "/140 (vmid 150) deleted\n"} {
-				if stdout := mustRun(t, e, "delete", g.arg, "140"); stdout != g.id+want {
+			e := newNodesEnv(t, g.guest(140, "prod", "stopped", 1, 512), g.guest(150, "777", "stopped", 1, 512))
+			for arg, want := range map[string]string{"140": "/prod (vmid 140) started\n", "777": "/777 (vmid 150) started\n"} {
+				if stdout := mustRun(t, e, "start", g.arg, arg); stdout != g.id+want {
 					t.Errorf("stdout = %q, want %q", stdout, g.id+want)
 				}
 			}

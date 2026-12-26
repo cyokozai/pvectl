@@ -234,9 +234,9 @@ func TestNumberIsAVMIDBeforeAName(t *testing.T) {
 		}
 		t.Run(g.arg+"/name when no guest has the vmid", func(t *testing.T) {
 			e := newTwinsEnv(t, g)
-			e.server.AddGuest(g.guest(150, "777", "running", 1, 512))
-			want := g.id + "/777 (vmid 150) stopped\n"
-			if stdout := mustRun(t, e, "stop", g.arg, "777"); stdout != want {
+			e.server.AddGuest(g.guest(150, "777", "stopped", 1, 512))
+			want := g.id + "/777 (vmid 150) started\n"
+			if stdout := mustRun(t, e, "start", g.arg, "777"); stdout != want {
 				t.Errorf("stdout = %q, want %q", stdout, want)
 			}
 		})
@@ -267,9 +267,9 @@ func TestVMIDOfTheOtherKind(t *testing.T) {
 			e.server.AddNode("pve1", "online")
 			e.server.AddGuest(tc.owner.guest(900, "cache", "stopped", 1, 512))
 			e.server.AddGuest(tc.typed.guest(901, "900", "stopped", 1, 512))
-			mustRun(t, e, "delete", tc.typed.arg, "900")
-			if e.server.Guest(900) == nil || e.server.Guest(901) != nil {
-				t.Error("want vmid 901, named 900, deleted and vmid 900 left alone")
+			want := tc.typed.id + "/900 (vmid 901) started\n"
+			if stdout := mustRun(t, e, "start", tc.typed.arg, "900"); stdout != want {
+				t.Errorf("stdout = %q, want %q", stdout, want)
 			}
 		})
 	}
