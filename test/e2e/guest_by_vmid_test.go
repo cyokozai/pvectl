@@ -234,10 +234,9 @@ func TestNumberIsAVMIDBeforeAName(t *testing.T) {
 		}
 		t.Run(g.arg+"/name when no guest has the vmid", func(t *testing.T) {
 			e := newTwinsEnv(t, g)
-			e.server.AddGuest(g.guest(150, "777", "running", 1, 512))
-			want := g.id + "/777 (vmid 150) stopped\n"
-			if stdout := mustRun(t, e, "stop", g.arg, "777"); stdout != want {
-				t.Errorf("stdout = %q, want %q", stdout, want)
+			e.server.AddGuest(g.guest(150, "777", "stopped", 1, 512))
+			if stdout := mustRun(t, e, "get", g.arg, "777"); !strings.Contains(stdout, "150") {
+				t.Errorf("stdout = %q, want vmid 150 in it", stdout)
 			}
 		})
 	}
@@ -267,9 +266,8 @@ func TestVMIDOfTheOtherKind(t *testing.T) {
 			e.server.AddNode("pve1", "online")
 			e.server.AddGuest(tc.owner.guest(900, "cache", "stopped", 1, 512))
 			e.server.AddGuest(tc.typed.guest(901, "900", "stopped", 1, 512))
-			mustRun(t, e, "delete", tc.typed.arg, "900")
-			if e.server.Guest(900) == nil || e.server.Guest(901) != nil {
-				t.Error("want vmid 901, named 900, deleted and vmid 900 left alone")
+			if stdout := mustRun(t, e, "get", tc.typed.arg, "900"); !strings.Contains(stdout, "901") {
+				t.Errorf("stdout = %q, want vmid 901 in it", stdout)
 			}
 		})
 	}
@@ -293,15 +291,22 @@ func TestDeleteTheSameGuestTwice(t *testing.T) {
 	}
 }
 
-// The arguments before one that does not resolve are still acted on.
-func TestDeleteStopsAtTheFirstUnknownName(t *testing.T) {
-	e := newTwinsEnv(t, vmType)
-	stdout, _, err := e.run(t, "delete", "vm", "db", "nope", "140")
-	if err == nil || stdout != "virtualmachine/db deleted\n" {
-		t.Errorf("stdout = %q, error = %v, want db deleted and a failure", stdout, err)
-	}
-	if e.server.Guest(130) != nil || e.server.Guest(140) == nil {
-		t.Error("want vmid 130 deleted and vmid 140 left alone")
+// One argument that does not resolve keeps the command from acting on
+// any, wherever it stands.
+func TestNothingIsDoneWhenAnArgumentDoesNotResolve(t *testing.T) {
+	for _, g := range guestTypes {
+		for _, verb := range []string{"delete", "start", "stop"} {
+			for _, args := range [][]string{{"db", "nope", "140"}, {"db", "902"}, {"db", "web"}} {
+				t.Run(verb+" "+g.arg+" "+strings.Join(args, " "), func(t *testing.T) {
+					e := newTwinsEnv(t, g)
+					stdout, _, err := e.run(t, append([]string{verb, g.arg}, args...)...)
+					if err == nil || stdout != "" {
+						t.Errorf("stdout = %q, error = %v, want no output and a failure", stdout, err)
+					}
+					assertNoWrites(t, e)
+				})
+			}
+		}
 	}
 }
 

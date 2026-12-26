@@ -57,7 +57,7 @@ func newGetCmd(f *cliopt.Factory, reg *resource.Registry) *cobra.Command {
 					return err
 				}
 			} else {
-				objs, err = getNamed(cmd.Context(), client, reg, h, args[1:], opts)
+				objs, err = getNamed(cmd.Context(), f, client, reg, h, args[1:], opts)
 				if err != nil {
 					return err
 				}
@@ -70,7 +70,7 @@ func newGetCmd(f *cliopt.Factory, reg *resource.Registry) *cobra.Command {
 // getNamed reads the objects the arguments name, in parallel (#96), in
 // the order given. The first argument that fails, in that order, fails
 // the command.
-func getNamed(ctx context.Context, c api.Client, reg *resource.Registry, h resource.Handler, args []string, opts resource.ReadOptions) ([]printer.Object, error) {
+func getNamed(ctx context.Context, f *cliopt.Factory, c api.Client, reg *resource.Registry, h resource.Handler, args []string, opts resource.ReadOptions) ([]printer.Object, error) {
 	read := func(n int, get func(ctx context.Context, i int) ([]printer.Object, error)) ([]printer.Object, error) {
 		found := make([][]printer.Object, n)
 		errs := make([]error, n)
@@ -86,7 +86,7 @@ func getNamed(ctx context.Context, c api.Client, reg *resource.Registry, h resou
 	}
 	switch h := h.(type) {
 	case resource.GuestHandler:
-		guests := findGuests(ctx, c, reg, h.GuestKind(), args, guestCommand{verb: "get"})
+		guests := findGuests(ctx, c, reg, targetsOf(h, args, resource.NumberOrName, nil), guestCommand{f: f, verb: "get"})
 		return read(len(guests), func(ctx context.Context, i int) ([]printer.Object, error) {
 			if guests[i].err != nil {
 				return nil, guests[i].err

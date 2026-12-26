@@ -27,7 +27,7 @@ TYPE picks the kind of guest, and NAME is looked up among guests of that
 kind only: a VM and an LXC container may share a name, and a guest of
 another kind is refused.
 
-` + vmidHelp + `
+` + vmidOnlyHelp + `
 
 LXC containers are not supported: Proxmox VE offers no exec in its REST
 API for containers, and pct exec only runs locally on the node.
@@ -68,8 +68,8 @@ about "I ran this once" is a desired state to converge on.`,
 			if err != nil {
 				return err
 			}
-			guest, err := findGuest(cmd.Context(), client, reg, gh.GuestKind(), resource.ParseGuestArg(args[1]),
-				guestCommand{verb: "exec", tail: " -- COMMAND", vmOnly: true})
+			guest, err := findGuest(cmd.Context(), client, reg, gh.GuestKind(), resource.ParseGuestArg(args[1], resource.NumberOnly),
+				guestCommand{f: f, verb: "exec", tail: []string{"--", "COMMAND"}, vmOnly: true})
 			if err != nil {
 				return err
 			}

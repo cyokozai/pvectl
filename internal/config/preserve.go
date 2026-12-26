@@ -219,16 +219,16 @@ func merge(cfg *Config, old []byte) ([]byte, error) {
 func parse(data []byte) (*Config, error) {
 	var cfg Config
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
-		return nil, withoutValues(err)
+		return nil, WithoutValues(err)
 	}
 	return &cfg, nil
 }
 
-// withoutValues describes a yaml.v3 error by its kind and line. Of the
+// WithoutValues describes a yaml.v3 error by its kind and line. Of the
 // library's messages only syntax errors ("yaml: line N: ...") are passed
 // on, as they are fixed texts; the others may quote a value, a key or an
 // anchor name.
-func withoutValues(err error) error {
+func WithoutValues(err error) error {
 	var typeErr *yaml.TypeError
 	if errors.As(err, &typeErr) {
 		var problems []string
