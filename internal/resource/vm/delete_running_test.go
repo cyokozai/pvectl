@@ -18,7 +18,7 @@ func TestDeleteRunningVM(t *testing.T) {
 	if err == nil {
 		t.Fatal("Delete() error = nil, want a running-guest error")
 	}
-	for _, w := range []string{`virtualmachine "db" is running`, "pvectl stop vm db"} {
+	for _, w := range []string{`virtualmachine "db" is running`, "pvectl stop vm 101"} {
 		if !strings.Contains(err.Error(), w) {
 			t.Errorf("error %q does not mention %s", err, w)
 		}

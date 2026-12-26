@@ -142,7 +142,7 @@ func TestExecRejectsTypeMismatch(t *testing.T) {
 		if !errors.Is(err, api.ErrNotFound) {
 			t.Fatalf("exec ct <VM>: error = %v, want ErrNotFound", err)
 		}
-		for _, want := range []string{`linuxcontainer "web-server"`, "VirtualMachine", "pvectl exec vm web-server"} {
+		for _, want := range []string{`linuxcontainer "web-server"`, "VirtualMachine", "pvectl exec vm 100"} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("error %q does not mention %q", err, want)
 			}
@@ -159,7 +159,7 @@ func TestExecRejectsTypeMismatch(t *testing.T) {
 		if !errors.Is(err, api.ErrNotFound) {
 			t.Fatalf("exec vm <container>: error = %v, want ErrNotFound", err)
 		}
-		for _, want := range []string{`virtualmachine "ct-box"`, "LinuxContainer", "pvectl exec lxc ct-box"} {
+		for _, want := range []string{`virtualmachine "ct-box"`, "LinuxContainer"} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("error %q does not mention %q", err, want)
 			}

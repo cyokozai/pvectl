@@ -175,7 +175,7 @@ func TestAmbiguousNameSuggestsAVMID(t *testing.T) {
 	for _, g := range guestTypes {
 		for _, tc := range []struct {
 			args []string
-			hint string
+			hint string // "": no command would work
 		}{
 			{[]string{"get", g.arg, "web"}, "pvectl get " + g.arg + " 120"},
 			{[]string{"describe", g.arg, "web"}, "pvectl describe " + g.arg + " 120"},
@@ -183,13 +183,17 @@ func TestAmbiguousNameSuggestsAVMID(t *testing.T) {
 			{[]string{"stop", g.arg, "web"}, "pvectl stop " + g.arg + " 120"},
 			{[]string{"delete", g.arg, "web"}, "pvectl delete " + g.arg + " 120"},
 			{[]string{"migrate", g.arg, "web", "--to", "pve2"}, "pvectl migrate " + g.arg + " 120 --to pve2"},
-			{[]string{"exec", g.arg, "web", "--", "true"}, "pvectl exec " + g.arg + " 120 -- COMMAND"},
+			{[]string{"exec", g.arg, "web", "--", "true"}, map[string]string{"vm": "pvectl exec vm 120 -- COMMAND"}[g.arg]},
+			{[]string{"migrate", g.arg, "web", "--to", "pve2", "--online"},
+				"pvectl migrate " + g.arg + " 120 --to pve2" + map[string]string{"vm": " --online"}[g.arg]},
 		} {
 			t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
 				e := newTwinsEnv(t, g)
 				_, _, err := e.run(t, tc.args...)
-				want := g.id + ` "web" matches vmids 120 (node pve1), 140 (node pve1); ` +
-					"name one by its vmid, for example: " + tc.hint
+				want := g.id + ` "web" matches vmids 120 (node pve1), 140 (node pve1)`
+				if tc.hint != "" {
+					want += "; name one by its vmid, for example: " + tc.hint
+				}
 				if err == nil || err.Error() != want {
 					t.Errorf("error = %v\nwant    %s", err, want)
 				}
@@ -231,7 +235,7 @@ func TestNumberIsAVMIDBeforeAName(t *testing.T) {
 		t.Run(g.arg+"/name when no guest has the vmid", func(t *testing.T) {
 			e := newTwinsEnv(t, g)
 			e.server.AddGuest(g.guest(150, "777", "running", 1, 512))
-			want := g.id + "/777 stopped\n"
+			want := g.id + "/777 (vmid 150) stopped\n"
 			if stdout := mustRun(t, e, "stop", g.arg, "777"); stdout != want {
 				t.Errorf("stdout = %q, want %q", stdout, want)
 			}
