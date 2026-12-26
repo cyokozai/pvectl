@@ -235,9 +235,8 @@ func TestNumberIsAVMIDBeforeAName(t *testing.T) {
 		t.Run(g.arg+"/name when no guest has the vmid", func(t *testing.T) {
 			e := newTwinsEnv(t, g)
 			e.server.AddGuest(g.guest(150, "777", "stopped", 1, 512))
-			want := g.id + "/777 (vmid 150) started\n"
-			if stdout := mustRun(t, e, "start", g.arg, "777"); stdout != want {
-				t.Errorf("stdout = %q, want %q", stdout, want)
+			if stdout := mustRun(t, e, "get", g.arg, "777"); !strings.Contains(stdout, "150") {
+				t.Errorf("stdout = %q, want vmid 150 in it", stdout)
 			}
 		})
 	}
@@ -267,9 +266,8 @@ func TestVMIDOfTheOtherKind(t *testing.T) {
 			e.server.AddNode("pve1", "online")
 			e.server.AddGuest(tc.owner.guest(900, "cache", "stopped", 1, 512))
 			e.server.AddGuest(tc.typed.guest(901, "900", "stopped", 1, 512))
-			want := tc.typed.id + "/900 (vmid 901) started\n"
-			if stdout := mustRun(t, e, "start", tc.typed.arg, "900"); stdout != want {
-				t.Errorf("stdout = %q, want %q", stdout, want)
+			if stdout := mustRun(t, e, "get", tc.typed.arg, "900"); !strings.Contains(stdout, "901") {
+				t.Errorf("stdout = %q, want vmid 901 in it", stdout)
 			}
 		})
 	}

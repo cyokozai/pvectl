@@ -4,8 +4,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/cyokozai/pvectl/test/pvefake"
 )
 
 func otherKind(g guestType) guestType {
@@ -15,37 +18,53 @@ func otherKind(g guestType) guestType {
 	return vmType
 }
 
-// delete and stop take a number for a vmid only. The guest that has the
-// number as its name is left alone, and the error gives the command that
-// does reach it.
-func TestDeleteAndStopNeverTakeANumberForAName(t *testing.T) {
+// The commands that act on a guest take a number for a vmid only. The
+// guest that has the number as its name is left alone, and the error
+// gives the command that does reach it.
+func TestActingCommandsNeverTakeANumberForAName(t *testing.T) {
 	for _, g := range guestTypes {
-		for _, verb := range []string{"delete", "stop"} {
+		path := "/api2/json/nodes/pve1/" + g.api + "/904"
+		for _, tc := range []struct{ verb, tail, request string }{
+			{"delete", "", "DELETE " + path},
+			{"stop", "", "POST " + path + "/status/stop"},
+			{"start", "", "POST " + path + "/status/start"},
+			{"migrate", " --to pve2", "POST " + path + "/migrate"},
+		} {
 			for _, unlisted := range []bool{false, true} {
-				t.Run(fmt.Sprintf("%s %s/unlisted=%v", verb, g.arg, unlisted), func(t *testing.T) {
+				t.Run(fmt.Sprintf("%s %s/unlisted=%v", tc.verb, g.arg, unlisted), func(t *testing.T) {
 					named := g.guest(904, "902", "stopped", 1, 512)
 					named.Unlisted = unlisted
 					e := newNodesEnv(t, g.guest(903, "web", "stopped", 1, 512), named)
-					stdout, _, err := e.run(t, verb, g.arg, "902")
-					want := fmt.Sprintf(`%s "902": not found (no %s has vmid 902; vmid 904 is named "902"); use: pvectl %s %s 904`,
-						g.id, kindNames[g.arg], verb, g.arg)
+					stdout, _, err := e.run(t, strings.Fields(tc.verb+" "+g.arg+" 902"+tc.tail)...)
+					want := fmt.Sprintf(`%s "902": not found (no %s has vmid 902; vmid 904 is named "902"); use: pvectl %s %s 904%s`,
+						g.id, kindNames[g.arg], tc.verb, g.arg, tc.tail)
 					if err == nil || err.Error() != want {
 						t.Fatalf("stdout = %q, error = %v\nwant    %s", stdout, err, want)
 					}
 					assertNoWrites(t, e)
 
 					runHint(t, e, err)
-					path := "/api2/json/nodes/pve1/" + g.api + "/904"
-					method := "DELETE"
-					if verb == "stop" {
-						path, method = path+"/status/stop", "POST"
-					}
-					if !e.server.SawRequest(method, path) {
-						t.Errorf("the suggested command sent no %s %s: %q", method, path, e.server.Requests())
+					if !slices.Contains(e.server.Requests(), tc.request) {
+						t.Errorf("the suggested command sent no %s: %q", tc.request, e.server.Requests())
 					}
 				})
 			}
 		}
+	}
+}
+
+// A container cannot be live-migrated, so its command has no --online.
+func TestMigrateOnlineOfANumberThatIsAName(t *testing.T) {
+	for _, g := range guestTypes {
+		t.Run(g.arg, func(t *testing.T) {
+			e := newNodesEnv(t, g.guest(904, "902", "stopped", 1, 512))
+			_, _, err := e.run(t, "migrate", g.arg, "902", "--to", "pve2", "--online")
+			want := "; use: pvectl migrate " + g.arg + " 904 --to pve2" + map[string]string{"vm": " --online"}[g.arg]
+			if err == nil || !strings.HasSuffix(err.Error(), want) {
+				t.Errorf("error = %v, want it to end in %q", err, want)
+			}
+			assertNoWrites(t, e)
+		})
 	}
 }
 
@@ -100,23 +119,41 @@ func TestDeleteANumberOfTheOtherKindThatIsAlsoAName(t *testing.T) {
 	}
 }
 
-// The commands that neither stop nor remove a guest still take a number
-// for a name when no guest has the vmid.
-func TestOtherCommandsStillTakeANumberForAName(t *testing.T) {
+// exec finds the guest the same way. It cannot run in a container, so
+// there it suggests no command.
+func TestExecNeverTakesANumberForAName(t *testing.T) {
 	for _, g := range guestTypes {
-		for _, tc := range []struct {
-			args []string
-			want string // in stdout
-		}{
-			{[]string{"get", g.arg, "902"}, "904"},
-			{[]string{"describe", g.arg, "902"}, "904"},
-			{[]string{"start", g.arg, "902"}, g.id + "/902 (vmid 904) started\n"},
-			{[]string{"migrate", g.arg, "902", "--to", "pve2"}, g.id + "/902 (vmid 904) migrated from pve1 to pve2\n"},
-		} {
-			t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+		t.Run(g.arg, func(t *testing.T) {
+			e := newNodesEnv(t, g.guest(904, "902", "running", 1, 512))
+			e.server.SetExec(pvefake.ExecScript{Stdout: "ok\n"})
+			stdout, _, err := e.run(t, "exec", g.arg, "902", "--", "true")
+			want := fmt.Sprintf(`%s "902": not found (no %s has vmid 902; vmid 904 is named "902")`, g.id, kindNames[g.arg])
+			if g == vmType {
+				want += "; use: pvectl exec vm 904 -- COMMAND"
+			}
+			if err == nil || err.Error() != want {
+				t.Fatalf("stdout = %q, error = %v\nwant    %s", stdout, err, want)
+			}
+			assertNoWrites(t, e)
+			if g == vmType {
+				runHint(t, e, err)
+				if !e.server.SawRequest("POST", "/api2/json/nodes/pve1/qemu/904/agent/exec") {
+					t.Errorf("the suggested command did not reach vmid 904: %q", e.server.Requests())
+				}
+			}
+		})
+	}
+}
+
+// The commands that only read still take a number for a name when no
+// guest has the vmid.
+func TestReadingCommandsStillTakeANumberForAName(t *testing.T) {
+	for _, g := range guestTypes {
+		for _, verb := range []string{"get", "describe"} {
+			t.Run(verb+" "+g.arg, func(t *testing.T) {
 				e := newNodesEnv(t, g.guest(904, "902", "stopped", 1, 512))
-				if stdout := mustRun(t, e, tc.args...); !strings.Contains(stdout, tc.want) {
-					t.Errorf("stdout = %q, want %q in it", stdout, tc.want)
+				if stdout := mustRun(t, e, verb, g.arg, "902"); !strings.Contains(stdout, "904") {
+					t.Errorf("stdout = %q, want vmid 904 in it", stdout)
 				}
 			})
 		}
@@ -129,6 +166,9 @@ func writePinnedManifest(t *testing.T, g guestType, name, vmid string) string {
 	path := filepath.Join(t.TempDir(), "guest.yaml")
 	doc := fmt.Sprintf("apiVersion: pve.io/v1alpha1\nkind: %s\nmetadata:\n  name: %q\nspec:\n  targetNode: pve1\n  vmid: %s\n  startOnBoot: true\n",
 		kindNames[g.arg], name, vmid)
+	if g == lxcType {
+		doc += "  unprivileged: false\n"
+	}
 	if err := os.WriteFile(path, []byte(doc), 0600); err != nil {
 		t.Fatal(err)
 	}
