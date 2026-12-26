@@ -186,14 +186,14 @@ pvectl describe vm web-server
 
 | 動詞 | |
 |---|---|
-| `get TYPE [NAME...]` | リソースの一覧または表示 |
-| `describe TYPE NAME` | ライブ状態の詳細 |
+| `get TYPE [NAME\|VMID...]` | リソースの一覧または表示 |
+| `describe TYPE NAME\|VMID...` | ライブ状態の詳細 |
 | `apply -f FILE` | マニフェストから作成または更新（冪等） |
 | `diff -f FILE` | 宣言キーの差分。exit 0 差分なし、1 差分あり、>1 エラー |
-| `delete TYPE NAME` / `delete -f FILE` | 名前またはマニフェストで削除 |
-| `start TYPE NAME` / `stop TYPE NAME` | ゲストの電源を入れる／切る |
-| `exec TYPE NAME -- CMD` | QEMU guest agent 経由でゲスト内でコマンドを実行 |
-| `migrate TYPE NAME --to NODE` | ゲストを別ノードへ移動 |
+| `delete TYPE NAME\|VMID...` / `delete -f FILE` | 名前・vmid・マニフェストで削除 |
+| `start TYPE NAME\|VMID...` / `stop TYPE NAME\|VMID...` | ゲストの電源を入れる／切る |
+| `exec TYPE NAME\|VMID -- CMD` | QEMU guest agent 経由でゲスト内でコマンドを実行 |
+| `migrate TYPE NAME\|VMID --to NODE` | ゲストを別ノードへ移動 |
 | `config SUBCOMMAND` | `init` / `view` / `get-contexts` / `current-context` / `use-context` |
 | `completion SHELL` | `bash` / `zsh` / `fish` / `powershell` |
 | `version` | バージョン、コミット、ビルド日時 |
@@ -204,6 +204,20 @@ pvectl describe vm web-server
 （[linuxcontainer.jp.md](linuxcontainer.jp.md)）。`node` / `no` と
 `storage` / `sto` は読み取り専用の `Node` と `Storage` を指す。新しい kind はリソース
 レジストリを通じて参加するので、新しいコマンドなしに上記すべての動詞を得る。
+
+VM と LXC コンテナは、名前でも vmid でも指せる。Proxmox VE は同じ名前のゲストを
+複数許すので、そのときは vmid で区別する。
+
+```console
+$ pvectl stop vm web
+Error: virtualmachine "web" matches vmids 120 (node pve1), 140 (node pve1); name one by its vmid, for example: pvectl stop vm 120
+$ pvectl stop vm 140
+virtualmachine/web (vmid 140) stopped
+```
+
+名前と vmid は混ぜてよく、同じゲストを 2 回指しても 1 回として扱う。数字だけの引数は
+まず vmid として引き、その `TYPE` にその vmid のゲストが無いときだけ名前として引く。
+マニフェストの `metadata.name` は常に名前である。vmid を固定するには `spec.vmid` を使う。
 
 すべての動詞が受け付けるグローバルフラグ:
 

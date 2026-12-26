@@ -7,7 +7,6 @@ import (
 
 	"github.com/cyokozai/pvectl/internal/api"
 	"github.com/cyokozai/pvectl/internal/api/apitest"
-	"github.com/cyokozai/pvectl/internal/resource"
 )
 
 // unlistedDBFake is seededFake within a second or two of vmid 101
@@ -26,7 +25,7 @@ func TestFindByNameUnlistedGuest(t *testing.T) {
 	h := NewHandler()
 
 	t.Run("node list has it/get", func(t *testing.T) {
-		obj, err := h.Get(ctx, unlistedDBFake(), "db", resource.ReadOptions{})
+		obj, err := h.getNamed(ctx, unlistedDBFake(), "db")
 		if err != nil {
 			t.Fatalf("Get() error = %v, want the unlisted VM found", err)
 		}
@@ -40,7 +39,7 @@ func TestFindByNameUnlistedGuest(t *testing.T) {
 	})
 	t.Run("node list has it/start", func(t *testing.T) {
 		f := unlistedDBFake()
-		if err := h.Start(ctx, f, "db"); err != nil {
+		if err := h.startNamed(ctx, f, "db"); err != nil {
 			t.Fatalf("Start() error = %v, want the unlisted VM started", err)
 		}
 		if len(f.Starts) != 1 || f.Starts[0] != (api.GuestRef{VMID: 101, Node: "pve2", Type: "qemu"}) {
@@ -48,15 +47,15 @@ func TestFindByNameUnlistedGuest(t *testing.T) {
 		}
 	})
 	t.Run("nowhere", func(t *testing.T) {
-		if _, err := h.findQemu(ctx, unlistedDBFake(), "nope"); !errors.Is(err, api.ErrNotFound) {
-			t.Fatalf("findQemu() error = %v, want ErrNotFound", err)
+		if _, err := findNamed(ctx, unlistedDBFake(), "nope"); !errors.Is(err, api.ErrNotFound) {
+			t.Fatalf("findNamed() error = %v, want ErrNotFound", err)
 		}
 	})
 	t.Run("a container in the node list is not a VM", func(t *testing.T) {
 		f := seededFake()
 		f.Unlist(200) // lxc "ct-1"
-		if _, err := h.findQemu(ctx, f, "ct-1"); !errors.Is(err, api.ErrNotFound) {
-			t.Fatalf("findQemu() error = %v, want ErrNotFound", err)
+		if _, err := findNamed(ctx, f, "ct-1"); !errors.Is(err, api.ErrNotFound) {
+			t.Fatalf("findNamed() error = %v, want ErrNotFound", err)
 		}
 		for _, r := range f.NodeGuestReads {
 			if r.Type != "qemu" {
@@ -68,8 +67,8 @@ func TestFindByNameUnlistedGuest(t *testing.T) {
 		f := unlistedDBFake()
 		f.AddGuest(api.GuestSummary{VMID: 102, Name: "db", Node: "pve1"}, map[string]any{"name": "db"})
 		f.Unlist(102)
-		if _, err := h.findQemu(ctx, f, "db"); !errors.Is(err, api.ErrAmbiguousName) {
-			t.Fatalf("findQemu() error = %v, want ErrAmbiguousName", err)
+		if _, err := findNamed(ctx, f, "db"); !errors.Is(err, api.ErrAmbiguousName) {
+			t.Fatalf("findNamed() error = %v, want ErrAmbiguousName", err)
 		}
 	})
 	t.Run("node list read fails", func(t *testing.T) {
@@ -77,16 +76,16 @@ func TestFindByNameUnlistedGuest(t *testing.T) {
 		// would otherwise go on to create a duplicate.
 		f := unlistedDBFake()
 		f.NodeGuestsErr = map[string]error{"pve1": api.ErrForbidden}
-		if _, err := h.findQemu(ctx, f, "nope"); !errors.Is(err, api.ErrForbidden) {
-			t.Fatalf("findQemu() error = %v, want ErrForbidden", err)
+		if _, err := findNamed(ctx, f, "nope"); !errors.Is(err, api.ErrForbidden) {
+			t.Fatalf("findNamed() error = %v, want ErrForbidden", err)
 		}
 	})
 	t.Run("node listing fails", func(t *testing.T) {
 		f := unlistedDBFake()
 		boom := errors.New("boom")
 		f.Err = map[string]error{"ListNodes": boom}
-		if _, err := h.findQemu(ctx, f, "nope"); !errors.Is(err, boom) {
-			t.Fatalf("findQemu() error = %v, want the ListNodes error", err)
+		if _, err := findNamed(ctx, f, "nope"); !errors.Is(err, boom) {
+			t.Fatalf("findNamed() error = %v, want the ListNodes error", err)
 		}
 	})
 	t.Run("apply with a pinned vmid does not duplicate the name", func(t *testing.T) {
@@ -103,11 +102,10 @@ func TestFindByNameUnlistedGuest(t *testing.T) {
 // and only from online nodes.
 func TestFindByNameReadsNodeListsOnlyOnMiss(t *testing.T) {
 	ctx := context.Background()
-	h := NewHandler()
 
 	// Found by name: no node list is read.
 	f := unlistedDBFake()
-	if _, err := h.findQemu(ctx, f, "web-server"); err != nil {
+	if _, err := findNamed(ctx, f, "web-server"); err != nil {
 		t.Fatal(err)
 	}
 	if len(f.NodeGuestReads) != 0 {
@@ -116,7 +114,7 @@ func TestFindByNameReadsNodeListsOnlyOnMiss(t *testing.T) {
 
 	// Found through the #116 config fallback: no node list is read.
 	f = freshDBFake("db")
-	if _, err := h.findQemu(ctx, f, "db"); err != nil {
+	if _, err := findNamed(ctx, f, "db"); err != nil {
 		t.Fatal(err)
 	}
 	if len(f.NodeGuestReads) != 0 {
@@ -126,7 +124,7 @@ func TestFindByNameReadsNodeListsOnlyOnMiss(t *testing.T) {
 	// Missing: every online node is read once, offline ones are skipped.
 	f = unlistedDBFake()
 	f.Nodes = append(f.Nodes, api.NodeSummary{Name: "pve3", Status: "offline"})
-	if _, err := h.findQemu(ctx, f, "db"); err != nil {
+	if _, err := findNamed(ctx, f, "db"); err != nil {
 		t.Fatal(err)
 	}
 	want := []apitest.NodeGuestRead{{Node: "pve1", Type: "qemu"}, {Node: "pve2", Type: "qemu"}}

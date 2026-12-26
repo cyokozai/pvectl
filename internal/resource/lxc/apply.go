@@ -290,7 +290,7 @@ func (h *Handler) resolveRef(ctx context.Context, c api.Client, name string, spe
 		if err == nil {
 			// A config read failure is returned as it is: ErrNotFound
 			// here must not fall through to the create branch below.
-			if owner, err = nameFromConfig(ctx, c, owner, name); err != nil {
+			if owner, err = resource.NameFromConfig(ctx, c, resource.LinuxContainer, owner, name); err != nil {
 				return nil, err
 			}
 		}
@@ -303,7 +303,7 @@ func (h *Handler) resolveRef(ctx context.Context, c api.Client, name string, spe
 		case errors.Is(err, api.ErrNotFound):
 			// Creating under a pinned vmid: the name must not already be
 			// taken by another container, or apply would duplicate it.
-			existing, findErr := h.findLxc(ctx, c, name)
+			existing, findErr := resource.FindManifestGuest(ctx, c, resource.LinuxContainer, name)
 			if findErr == nil {
 				// The container found by name can be the pinned one itself:
 				// created a moment ago, it is on its node's list but not
@@ -323,7 +323,7 @@ func (h *Handler) resolveRef(ctx context.Context, c api.Client, name string, spe
 		}
 	}
 
-	summary, err := h.findLxc(ctx, c, name)
+	summary, err := resource.FindManifestGuest(ctx, c, resource.LinuxContainer, name)
 	switch {
 	case err == nil:
 		return refOf(summary), nil
@@ -359,30 +359,6 @@ func (h *Handler) Diff(ctx context.Context, c api.Client, obj *runtime.Unstructu
 	}
 	d := diff.Compute(current, desired, NormalizeRules(desired))
 	return &d, nil
-}
-
-// nameFromConfig names a container by the hostname in its config when
-// the cluster row does not carry want. pvestatd refreshes
-// /cluster/resources only every few seconds, so a container created
-// moments ago is listed without a name (#111) or under Proxmox's
-// placeholder "CT<vmid>" (#127); its config is not behind. A row named
-// want, and a guest of another kind, are returned as they are, without
-// the extra GET, and so is the row of a config that has no hostname.
-func nameFromConfig(ctx context.Context, c api.Client, owner *api.GuestSummary, want string) (*api.GuestSummary, error) {
-	if owner.Name == want || owner.Type != "lxc" {
-		return owner, nil
-	}
-	cfg, err := c.LxcConfig(ctx, refOf(owner))
-	if err != nil {
-		return nil, err
-	}
-	hostname, _ := cfg["hostname"].(string)
-	if hostname == "" {
-		return owner, nil
-	}
-	named := *owner
-	named.Name = hostname
-	return &named, nil
 }
 
 // checkVMIDOwner rejects a pinned vmid that belongs to a different

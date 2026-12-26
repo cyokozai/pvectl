@@ -15,7 +15,7 @@ import (
 func TestDeleteRunningContainer(t *testing.T) {
 	f := seededFake() // vmid 201 "db" is stopped in the cluster row
 	f.LiveStatus = map[int]string{201: "running"}
-	err := NewHandler().Delete(context.Background(), f, "db")
+	err := NewHandler().deleteNamed(context.Background(), f, "db")
 	if err == nil {
 		t.Fatal("Delete() error = nil, want a running-guest error")
 	}
@@ -34,7 +34,7 @@ func TestDeleteRunningContainer(t *testing.T) {
 
 func TestDeleteStoppedContainer(t *testing.T) {
 	f := seededFake()
-	if err := NewHandler().Delete(context.Background(), f, "db"); err != nil {
+	if err := NewHandler().deleteNamed(context.Background(), f, "db"); err != nil {
 		t.Fatalf("Delete() error = %v", err)
 	}
 	if len(f.Deletes) != 1 || f.Deletes[0].VMID != 201 {
@@ -45,7 +45,7 @@ func TestDeleteStoppedContainer(t *testing.T) {
 func TestDeleteStatusReadFails(t *testing.T) {
 	f := seededFake()
 	f.Err = map[string]error{"GuestStatus": api.ErrNotFound}
-	if err := NewHandler().Delete(context.Background(), f, "db"); err == nil {
+	if err := NewHandler().deleteNamed(context.Background(), f, "db"); err == nil {
 		t.Fatal("Delete() error = nil, want the status read error")
 	}
 	if len(f.Deletes) != 0 {

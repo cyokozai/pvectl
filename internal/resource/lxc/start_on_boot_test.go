@@ -33,7 +33,7 @@ func TestExportStoppedOnbootContainerRoundTrips(t *testing.T) {
 				f.Configs[200]["onboot"] = onboot
 			}
 
-			obj, err := NewHandler().Get(context.Background(), f, "web-01", resource.ReadOptions{})
+			obj, err := NewHandler().getNamed(context.Background(), f, "web-01")
 			if err != nil {
 				t.Fatalf("Get() error = %v", err)
 			}

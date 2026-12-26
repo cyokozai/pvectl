@@ -135,7 +135,7 @@ func TestDetailedStatus(t *testing.T) {
 
 func TestDescribeShowsNetworkDetail(t *testing.T) {
 	var sb strings.Builder
-	if err := NewHandler().Describe(context.Background(), wideFake(), "ct-web", &sb); err != nil {
+	if err := NewHandler().describeNamed(context.Background(), wideFake(), "ct-web", &sb); err != nil {
 		t.Fatal(err)
 	}
 	out := sb.String()

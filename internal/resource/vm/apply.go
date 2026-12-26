@@ -178,7 +178,7 @@ func (h *Handler) createDryRun(ctx context.Context, c api.Client, name string, s
 	}
 
 	if spec.Clone != "" {
-		src, err := h.findQemu(ctx, c, spec.Clone)
+		src, err := resource.FindManifestGuest(ctx, c, resource.VirtualMachine, spec.Clone)
 		if err != nil {
 			return nil, fmt.Errorf("clone source %q: %w", spec.Clone, err)
 		}
@@ -215,7 +215,7 @@ func nodeNames(nodes []api.NodeSummary) string {
 func (h *Handler) createFromClone(ctx context.Context, c api.Client, name string, spec *Spec, vmid int) error {
 	// Only a VM can be a clone source; a container sharing the name is
 	// skipped rather than reported as ambiguous (ADR-010 §1).
-	src, err := h.findQemu(ctx, c, spec.Clone)
+	src, err := resource.FindManifestGuest(ctx, c, resource.VirtualMachine, spec.Clone)
 	if err != nil {
 		return fmt.Errorf("clone source %q: %w", spec.Clone, err)
 	}

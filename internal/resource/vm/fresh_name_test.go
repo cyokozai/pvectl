@@ -7,7 +7,6 @@ import (
 
 	"github.com/cyokozai/pvectl/internal/api"
 	"github.com/cyokozai/pvectl/internal/api/apitest"
-	"github.com/cyokozai/pvectl/internal/resource"
 )
 
 // freshDBFake is seededFake right after vmid 101 ("db", stopped) was
@@ -27,7 +26,7 @@ func TestFindByNameFreshGuest(t *testing.T) {
 	h := NewHandler()
 
 	t.Run("config name matches/get", func(t *testing.T) {
-		obj, err := h.Get(ctx, freshDBFake("db"), "db", resource.ReadOptions{})
+		obj, err := h.getNamed(ctx, freshDBFake("db"), "db")
 		if err != nil {
 			t.Fatalf("Get() error = %v, want the fresh VM found", err)
 		}
@@ -37,7 +36,7 @@ func TestFindByNameFreshGuest(t *testing.T) {
 	})
 	t.Run("config name matches/delete", func(t *testing.T) {
 		f := freshDBFake("db")
-		if err := h.Delete(ctx, f, "db"); err != nil {
+		if err := h.deleteNamed(ctx, f, "db"); err != nil {
 			t.Fatalf("Delete() error = %v, want the fresh VM deleted", err)
 		}
 		if len(f.Deletes) != 1 || f.Deletes[0].VMID != 101 {
@@ -46,7 +45,7 @@ func TestFindByNameFreshGuest(t *testing.T) {
 	})
 	t.Run("config name differs", func(t *testing.T) {
 		f := freshDBFake("db-2")
-		if err := h.Delete(ctx, f, "db"); !errors.Is(err, api.ErrNotFound) {
+		if err := h.deleteNamed(ctx, f, "db"); !errors.Is(err, api.ErrNotFound) {
 			t.Fatalf("Delete() error = %v, want ErrNotFound", err)
 		}
 		if len(f.Deletes) != 0 {
@@ -59,7 +58,7 @@ func TestFindByNameFreshGuest(t *testing.T) {
 		f.Configs[200]["hostname"] = "ct-1"
 		f.Configs[200]["name"] = "ct-1"
 		reads := &configReads{Fake: f}
-		if _, err := h.Get(ctx, reads, "ct-1", resource.ReadOptions{}); !errors.Is(err, api.ErrNotFound) {
+		if _, err := h.getNamed(ctx, reads, "ct-1"); !errors.Is(err, api.ErrNotFound) {
 			t.Fatalf("Get() error = %v, want ErrNotFound", err)
 		}
 		if reads.qemu != 0 {
@@ -71,7 +70,7 @@ func TestFindByNameFreshGuest(t *testing.T) {
 		// vmid 102: a nameless row whose guest was destroyed before its
 		// config could be read. It is skipped, not reported.
 		f.GuestList = append([]api.GuestSummary{{VMID: 102, Node: "pve1", Type: "qemu", Status: "stopped"}}, f.GuestList...)
-		obj, err := h.Get(ctx, f, "db", resource.ReadOptions{})
+		obj, err := h.getNamed(ctx, f, "db")
 		if err != nil {
 			t.Fatalf("Get() error = %v, want the gone row skipped", err)
 		}
@@ -83,7 +82,7 @@ func TestFindByNameFreshGuest(t *testing.T) {
 		f := freshDBFake("db")
 		boom := errors.New("boom")
 		f.Err = map[string]error{"QemuConfig": boom}
-		if err := h.Delete(ctx, f, "db"); !errors.Is(err, boom) {
+		if err := h.deleteNamed(ctx, f, "db"); !errors.Is(err, boom) {
 			t.Fatalf("Delete() error = %v, want the config read error", err)
 		}
 	})
@@ -92,12 +91,11 @@ func TestFindByNameFreshGuest(t *testing.T) {
 // Looking up by name reads configs only when no row carries the name.
 func TestFindByNameReadsConfigOnlyOnMiss(t *testing.T) {
 	ctx := context.Background()
-	h := NewHandler()
 
 	// Found by name: the nameless row (vmid 101) is not read.
 	f := freshDBFake("db")
 	reads := &configReads{Fake: f}
-	if _, err := h.findQemu(ctx, reads, "web-server"); err != nil {
+	if _, err := findNamed(ctx, reads, "web-server"); err != nil {
 		t.Fatal(err)
 	}
 	if reads.qemu != 0 {
@@ -106,8 +104,8 @@ func TestFindByNameReadsConfigOnlyOnMiss(t *testing.T) {
 
 	// Not found and no nameless row: nothing to read.
 	reads = &configReads{Fake: seededFake()}
-	if _, err := h.findQemu(ctx, reads, "nope"); !errors.Is(err, api.ErrNotFound) {
-		t.Fatalf("findQemu() error = %v, want ErrNotFound", err)
+	if _, err := findNamed(ctx, reads, "nope"); !errors.Is(err, api.ErrNotFound) {
+		t.Fatalf("findNamed() error = %v, want ErrNotFound", err)
 	}
 	if reads.qemu != 0 {
 		t.Errorf("config reads without nameless rows = %d, want 0", reads.qemu)
@@ -115,7 +113,7 @@ func TestFindByNameReadsConfigOnlyOnMiss(t *testing.T) {
 
 	// Not found by name: only the nameless qemu row is read.
 	reads = &configReads{Fake: freshDBFake("db")}
-	if _, err := h.findQemu(ctx, reads, "db"); err != nil {
+	if _, err := findNamed(ctx, reads, "db"); err != nil {
 		t.Fatal(err)
 	}
 	if reads.qemu != 1 {

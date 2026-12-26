@@ -128,7 +128,7 @@ func TestListYAMLRoundTrips(t *testing.T) {
 
 func TestGetResolvesOnlyContainers(t *testing.T) {
 	f := seededFake()
-	obj, err := NewHandler().Get(context.Background(), f, "web-01", resource.ReadOptions{})
+	obj, err := NewHandler().getNamed(context.Background(), f, "web-01")
 	if err != nil {
 		t.Fatalf("Get(web-01) error = %v; the VM of the same name must not interfere", err)
 	}
@@ -143,7 +143,7 @@ func TestGetResolvesOnlyContainers(t *testing.T) {
 }
 
 func TestGetNotFoundHintsAtVM(t *testing.T) {
-	_, err := NewHandler().Get(context.Background(), seededFake(), "vm-only", resource.ReadOptions{})
+	_, err := NewHandler().getNamed(context.Background(), seededFake(), "vm-only")
 	if !errors.Is(err, api.ErrNotFound) {
 		t.Fatalf("Get(vm-only) error = %v, want ErrNotFound", err)
 	}
@@ -155,7 +155,7 @@ func TestGetNotFoundHintsAtVM(t *testing.T) {
 func TestGetAmbiguous(t *testing.T) {
 	f := seededFake()
 	f.AddGuest(api.GuestSummary{VMID: 202, Name: "db", Node: "pve1", Type: "lxc"}, nil)
-	_, err := NewHandler().Get(context.Background(), f, "db", resource.ReadOptions{})
+	_, err := NewHandler().getNamed(context.Background(), f, "db")
 	if !errors.Is(err, api.ErrAmbiguousName) || !strings.Contains(err.Error(), "201") || !strings.Contains(err.Error(), "202") {
 		t.Errorf("error = %v, want ambiguous with both vmids", err)
 	}
@@ -165,27 +165,27 @@ func TestLifecycleVerbsTargetTheContainer(t *testing.T) {
 	f := seededFake()
 	h := NewHandler()
 	ctx := context.Background()
-	if err := h.Start(ctx, f, "web-01"); err != nil {
+	if err := h.startNamed(ctx, f, "web-01"); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.Stop(ctx, f, "web-01"); err != nil {
+	if err := h.stopNamed(ctx, f, "web-01"); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.Delete(ctx, f, "web-01"); err != nil {
+	if err := h.deleteNamed(ctx, f, "web-01"); err != nil {
 		t.Fatal(err)
 	}
 	want := api.GuestRef{VMID: 200, Node: "pve1", Type: "lxc"}
 	if len(f.Stops) != 1 || f.Stops[0] != want || len(f.Starts) != 1 || f.Starts[0] != want || len(f.Deletes) != 1 || f.Deletes[0] != want {
 		t.Errorf("stops %v starts %v deletes %v, want %v each", f.Stops, f.Starts, f.Deletes, want)
 	}
-	if err := h.Delete(ctx, f, "vm-only"); !errors.Is(err, api.ErrNotFound) {
+	if err := h.deleteNamed(ctx, f, "vm-only"); !errors.Is(err, api.ErrNotFound) {
 		t.Errorf("Delete(vm-only) error = %v, want ErrNotFound (never the VM)", err)
 	}
 }
 
 func TestDescribe(t *testing.T) {
 	var buf bytes.Buffer
-	if err := NewHandler().Describe(context.Background(), seededFake(), "web-01", &buf); err != nil {
+	if err := NewHandler().describeNamed(context.Background(), seededFake(), "web-01", &buf); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"Name:", "web-01", "Kind:", "LinuxContainer", "Unprivileged:", "true",

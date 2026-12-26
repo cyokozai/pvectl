@@ -114,7 +114,7 @@ func TestHandlerGet(t *testing.T) {
 	h := NewHandler()
 
 	t.Run("full round-trippable object", func(t *testing.T) {
-		obj, err := h.Get(context.Background(), seededFake(), "web-server", resource.ReadOptions{})
+		obj, err := h.getNamed(context.Background(), seededFake(), "web-server")
 		if err != nil {
 			t.Fatalf("Get() error = %v", err)
 		}
@@ -148,7 +148,7 @@ func TestHandlerGet(t *testing.T) {
 	t.Run("onboot=0 exports startOnBoot false and no run strategy", func(t *testing.T) {
 		f := seededFake()
 		f.Configs[100]["onboot"] = "0"
-		obj, err := h.Get(context.Background(), f, "web-server", resource.ReadOptions{})
+		obj, err := h.getNamed(context.Background(), f, "web-server")
 		if err != nil {
 			t.Fatalf("Get() error = %v", err)
 		}
@@ -164,15 +164,15 @@ func TestHandlerGet(t *testing.T) {
 	})
 
 	t.Run("not found", func(t *testing.T) {
-		if _, err := h.Get(context.Background(), seededFake(), "ghost", resource.ReadOptions{}); !errors.Is(err, api.ErrNotFound) {
+		if _, err := h.getNamed(context.Background(), seededFake(), "ghost"); !errors.Is(err, api.ErrNotFound) {
 			t.Fatalf("Get(ghost) error = %v, want ErrNotFound", err)
 		}
 	})
 
 	t.Run("lxc guest is not a VirtualMachine", func(t *testing.T) {
-		_, err := h.Get(context.Background(), seededFake(), "ct-1", resource.ReadOptions{})
-		if err == nil || !strings.Contains(err.Error(), "lxc") {
-			t.Fatalf("Get(ct-1) error = %v, want kind mismatch mentioning lxc", err)
+		_, err := h.getNamed(context.Background(), seededFake(), "ct-1")
+		if err == nil || !strings.Contains(err.Error(), "LinuxContainer") {
+			t.Fatalf("Get(ct-1) error = %v, want kind mismatch mentioning LinuxContainer", err)
 		}
 	})
 }
@@ -180,13 +180,13 @@ func TestHandlerGet(t *testing.T) {
 func TestHandlerDelete(t *testing.T) {
 	h := NewHandler()
 	f := seededFake()
-	if err := h.Delete(context.Background(), f, "db"); err != nil {
+	if err := h.deleteNamed(context.Background(), f, "db"); err != nil {
 		t.Fatalf("Delete() error = %v", err)
 	}
 	if len(f.Deletes) != 1 || f.Deletes[0].VMID != 101 {
 		t.Errorf("Deletes = %+v", f.Deletes)
 	}
-	if err := h.Delete(context.Background(), f, "ghost"); !errors.Is(err, api.ErrNotFound) {
+	if err := h.deleteNamed(context.Background(), f, "ghost"); !errors.Is(err, api.ErrNotFound) {
 		t.Fatalf("Delete(ghost) error = %v", err)
 	}
 }
@@ -196,13 +196,13 @@ func TestHandlerStartStop(t *testing.T) {
 	f := seededFake()
 	ctx := context.Background()
 
-	if err := h.Start(ctx, f, "db"); err != nil {
+	if err := h.startNamed(ctx, f, "db"); err != nil {
 		t.Fatalf("Start() error = %v", err)
 	}
 	if len(f.Starts) != 1 || f.Starts[0].VMID != 101 {
 		t.Errorf("Starts = %+v", f.Starts)
 	}
-	if err := h.Stop(ctx, f, "web-server"); err != nil {
+	if err := h.stopNamed(ctx, f, "web-server"); err != nil {
 		t.Fatalf("Stop() error = %v", err)
 	}
 	if len(f.Stops) != 1 || f.Stops[0].VMID != 100 {
@@ -213,7 +213,7 @@ func TestHandlerStartStop(t *testing.T) {
 func TestHandlerDescribe(t *testing.T) {
 	h := NewHandler()
 	var sb strings.Builder
-	if err := h.Describe(context.Background(), seededFake(), "web-server", &sb); err != nil {
+	if err := h.describeNamed(context.Background(), seededFake(), "web-server", &sb); err != nil {
 		t.Fatalf("Describe() error = %v", err)
 	}
 	out := sb.String()

@@ -1,0 +1,105 @@
+package cmd
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/spf13/cobra"
+
+	"github.com/cyokozai/pvectl/internal/api"
+	"github.com/cyokozai/pvectl/internal/resource"
+)
+
+// vmidHelp is the part of a command's help on naming a guest by vmid.
+const vmidHelp = `A VM or an LXC container is given by its name or its vmid. A number is
+taken as a vmid first, and as a name only when no guest of that TYPE has
+the vmid. Use the vmid when several guests share a name.`
+
+// guestCommand is the command line being run, less TYPE and NAME, for
+// the errors that suggest the same command with another guest.
+type guestCommand struct {
+	verb string
+	tail string // what follows NAME, with its leading space
+}
+
+func (g guestCommand) with(kind resource.GuestKind, arg any) string {
+	return fmt.Sprintf("pvectl %s %s %v%s", g.verb, kind.Arg, arg, g.tail)
+}
+
+// findGuest is resource.FindGuest with an error that ends in a command
+// the user can run.
+func findGuest(ctx context.Context, c api.Client, reg *resource.Registry, kind resource.GuestKind, arg resource.GuestArg, run guestCommand) (*resource.Guest, error) {
+	g, err := resource.FindGuest(ctx, c, kind, arg)
+	if ambiguous, ok := errors.AsType[*resource.AmbiguousGuestError](err); ok {
+		return nil, fmt.Errorf("%w; name one by its vmid, for example: %s",
+			err, run.with(kind, ambiguous.Guests[0].VMID))
+	}
+	if missing, ok := errors.AsType[*resource.GuestNotFoundError](err); ok && missing.Other != nil {
+		// Suggest only a TYPE this registry has.
+		if other, ok := resource.GuestKindOf(missing.Other.Type); ok {
+			if _, lookupErr := reg.Lookup(other.Arg); lookupErr == nil {
+				return nil, fmt.Errorf("%w; use: %s", err, run.with(other, missing.Arg))
+			}
+		}
+	}
+	return g, err
+}
+
+// foundGuest is what one or more arguments resolved to.
+type foundGuest struct {
+	*resource.Guest
+	err error
+}
+
+// findGuests resolves the arguments of a command, in order, with a guest
+// given twice kept once.
+//
+// All of them are resolved before the command acts on any: after
+// "delete vm web" has removed vmid 120, a later 120 would no longer be a
+// vmid and could match another guest by name.
+func findGuests(ctx context.Context, c api.Client, reg *resource.Registry, kind resource.GuestKind, args []string, run guestCommand) []foundGuest {
+	all := make([]foundGuest, len(args))
+	resource.ForEach(ctx, len(args), 0, func(ctx context.Context, i int) {
+		all[i].Guest, all[i].err = findGuest(ctx, c, reg, kind, resource.ParseGuestArg(args[i]), run)
+	})
+	seen := map[int]bool{}
+	var found []foundGuest
+	for _, f := range all {
+		if f.err == nil {
+			if seen[f.VMID] {
+				continue
+			}
+			seen[f.VMID] = true
+		}
+		found = append(found, f)
+	}
+	return found
+}
+
+// forEachGuest runs act on every guest args name and prints one result
+// line each. It stops at the first failure, so the arguments before one
+// that does not resolve are still acted on.
+func forEachGuest(cmd *cobra.Command, c api.Client, reg *resource.Registry, h resource.GuestHandler, args []string, verb, done string,
+	act func(context.Context, api.Client, *resource.Guest) error) error {
+	for _, f := range findGuests(cmd.Context(), c, reg, h.GuestKind(), args, guestCommand{verb: verb}) {
+		if f.err != nil {
+			return f.err
+		}
+		if err := act(cmd.Context(), c, f.Guest); err != nil {
+			return err
+		}
+		fmt.Fprintf(cmd.OutOrStdout(), "%s %s\n", resourceID(h, f.Label()), done)
+	}
+	return nil
+}
+
+// asGuestHandler narrows the handler of a command that takes guests only.
+func asGuestHandler(h resource.Handler) (resource.GuestHandler, error) {
+	gh, ok := h.(resource.GuestHandler)
+	if !ok {
+		return nil, fmt.Errorf("resource type %s is not a guest kind; this command takes a guest TYPE such as %q",
+			h.GVK().Kind, resource.VirtualMachine.Arg)
+	}
+	return gh, nil
+}

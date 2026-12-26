@@ -7,7 +7,6 @@ import (
 
 	"github.com/cyokozai/pvectl/internal/api"
 	"github.com/cyokozai/pvectl/internal/api/apitest"
-	"github.com/cyokozai/pvectl/internal/resource"
 )
 
 // unlistedDBFake is seededFake within a second or two of vmid 201
@@ -27,7 +26,7 @@ func TestFindByNameUnlistedContainer(t *testing.T) {
 	h := NewHandler()
 
 	t.Run("node list has it/get", func(t *testing.T) {
-		obj, err := h.Get(ctx, unlistedDBFake(), "db", resource.ReadOptions{})
+		obj, err := h.getNamed(ctx, unlistedDBFake(), "db")
 		if err != nil {
 			t.Fatalf("Get() error = %v, want the unlisted container found", err)
 		}
@@ -41,7 +40,7 @@ func TestFindByNameUnlistedContainer(t *testing.T) {
 	})
 	t.Run("node list has it/delete", func(t *testing.T) {
 		f := unlistedDBFake()
-		if err := h.Delete(ctx, f, "db"); err != nil {
+		if err := h.deleteNamed(ctx, f, "db"); err != nil {
 			t.Fatalf("Delete() error = %v, want the unlisted container deleted", err)
 		}
 		if len(f.Deletes) != 1 || f.Deletes[0] != (api.GuestRef{VMID: 201, Node: "pve2", Type: "lxc"}) {
@@ -49,15 +48,15 @@ func TestFindByNameUnlistedContainer(t *testing.T) {
 		}
 	})
 	t.Run("nowhere", func(t *testing.T) {
-		if _, err := h.findLxc(ctx, unlistedDBFake(), "nope"); !errors.Is(err, api.ErrNotFound) {
-			t.Fatalf("findLxc() error = %v, want ErrNotFound", err)
+		if _, err := findNamed(ctx, unlistedDBFake(), "nope"); !errors.Is(err, api.ErrNotFound) {
+			t.Fatalf("findNamed() error = %v, want ErrNotFound", err)
 		}
 	})
 	t.Run("a VM in the node list is not a container", func(t *testing.T) {
 		f := unlistedDBFake()
 		f.Unlist(100) // qemu "vm-only"
-		if _, err := h.findLxc(ctx, f, "vm-only"); !errors.Is(err, api.ErrNotFound) {
-			t.Fatalf("findLxc() error = %v, want ErrNotFound", err)
+		if _, err := findNamed(ctx, f, "vm-only"); !errors.Is(err, api.ErrNotFound) {
+			t.Fatalf("findNamed() error = %v, want ErrNotFound", err)
 		}
 		for _, r := range f.NodeGuestReads {
 			if r.Type != "lxc" {
@@ -68,8 +67,8 @@ func TestFindByNameUnlistedContainer(t *testing.T) {
 	t.Run("node list read fails", func(t *testing.T) {
 		f := unlistedDBFake()
 		f.NodeGuestsErr = map[string]error{"pve2": api.ErrForbidden}
-		if _, err := h.findLxc(ctx, f, "nope"); !errors.Is(err, api.ErrForbidden) {
-			t.Fatalf("findLxc() error = %v, want ErrForbidden", err)
+		if _, err := findNamed(ctx, f, "nope"); !errors.Is(err, api.ErrForbidden) {
+			t.Fatalf("findNamed() error = %v, want ErrForbidden", err)
 		}
 	})
 }
@@ -78,10 +77,9 @@ func TestFindByNameUnlistedContainer(t *testing.T) {
 // and only from online nodes.
 func TestFindByNameReadsNodeListsOnlyOnMissLxc(t *testing.T) {
 	ctx := context.Background()
-	h := NewHandler()
 
 	f := unlistedDBFake()
-	if _, err := h.findLxc(ctx, f, "web-01"); err != nil {
+	if _, err := findNamed(ctx, f, "web-01"); err != nil {
 		t.Fatal(err)
 	}
 	if len(f.NodeGuestReads) != 0 {
@@ -90,7 +88,7 @@ func TestFindByNameReadsNodeListsOnlyOnMissLxc(t *testing.T) {
 
 	f = unlistedDBFake()
 	f.Nodes[0].Status = "offline"
-	if _, err := h.findLxc(ctx, f, "db"); err != nil {
+	if _, err := findNamed(ctx, f, "db"); err != nil {
 		t.Fatal(err)
 	}
 	want := []apitest.NodeGuestRead{{Node: "pve2", Type: "lxc"}}

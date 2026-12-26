@@ -125,6 +125,21 @@ func TestCommandsReachAGuestByVMID(t *testing.T) {
 	}
 }
 
+// The cluster row of a guest created a moment ago has no name yet; the
+// result line still has it.
+func TestResultNamesAGuestTheClusterHasNotNamedYet(t *testing.T) {
+	for _, g := range guestTypes {
+		t.Run(g.arg, func(t *testing.T) {
+			e := newTwinsEnv(t, g)
+			e.server.SetClusterStatus(140, "unknown")
+			want := g.id + "/web (vmid 140) started\n"
+			if stdout := mustRun(t, e, "start", g.arg, "140"); stdout != want {
+				t.Errorf("stdout = %q, want %q", stdout, want)
+			}
+		})
+	}
+}
+
 func TestDescribeByVMID(t *testing.T) {
 	for _, g := range guestTypes {
 		t.Run(g.arg, func(t *testing.T) {

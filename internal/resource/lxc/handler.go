@@ -2,7 +2,6 @@ package lxc
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"sort"
@@ -14,7 +13,6 @@ import (
 	"github.com/cyokozai/pvectl/internal/resource"
 	"github.com/cyokozai/pvectl/internal/resource/guestnet"
 	"github.com/cyokozai/pvectl/internal/runtime"
-	"github.com/cyokozai/pvectl/internal/verbose"
 )
 
 // Handler implements resource.Handler for LinuxContainer.
@@ -24,11 +22,11 @@ type Handler struct{}
 // them (there is no REST exec for containers), and migrate is wired in
 // the command layer.
 var (
-	_ resource.Handler = (*Handler)(nil)
-	_ resource.Applier = (*Handler)(nil)
-	_ resource.Deleter = (*Handler)(nil)
-	_ resource.Starter = (*Handler)(nil)
-	_ resource.Stopper = (*Handler)(nil)
+	_ resource.GuestHandler = (*Handler)(nil)
+	_ resource.Applier      = (*Handler)(nil)
+	_ resource.Deleter      = (*Handler)(nil)
+	_ resource.Starter      = (*Handler)(nil)
+	_ resource.Stopper      = (*Handler)(nil)
 )
 
 // NewHandler returns the LinuxContainer handler.
@@ -36,6 +34,9 @@ func NewHandler() *Handler { return &Handler{} }
 
 // GVK implements resource.Handler.
 func (h *Handler) GVK() runtime.GVK { return GroupVersionKind }
+
+// GuestKind implements resource.GuestHandler.
+func (h *Handler) GuestKind() resource.GuestKind { return resource.LinuxContainer }
 
 // Aliases implements resource.Handler.
 func (h *Handler) Aliases() []string {
@@ -181,19 +182,15 @@ func (h *Handler) List(ctx context.Context, c api.Client, opts resource.ReadOpti
 	return objs, nil
 }
 
-// Get implements resource.Handler. The returned object round-trips:
+// Get implements resource.GuestHandler. The returned object round-trips:
 // `get ct x -o yaml | pvectl apply -f -` applies as unchanged. With
 // opts.Detail the container's interfaces are read as well.
-func (h *Handler) Get(ctx context.Context, c api.Client, name string, opts resource.ReadOptions) (printer.Object, error) {
-	summary, err := h.findLxc(ctx, c, name)
+func (h *Handler) Get(ctx context.Context, c api.Client, g *resource.Guest, opts resource.ReadOptions) (printer.Object, error) {
+	cfg, err := c.LxcConfig(ctx, refOf(&g.GuestSummary))
 	if err != nil {
 		return nil, err
 	}
-	cfg, err := c.LxcConfig(ctx, refOf(summary))
-	if err != nil {
-		return nil, err
-	}
-	live := resource.LiveGuest(ctx, c, *summary)
+	live := resource.LiveGuest(ctx, c, g.GuestSummary)
 	ct := newLinuxContainerFromConfig(live, cfg)
 	if opts.Detail {
 		ct.readNetwork(ctx, c, live, cfg)
@@ -202,12 +199,8 @@ func (h *Handler) Get(ctx context.Context, c api.Client, name string, opts resou
 }
 
 // Delete implements resource.Deleter.
-func (h *Handler) Delete(ctx context.Context, c api.Client, name string) error {
-	summary, err := h.findLxc(ctx, c, name)
-	if err != nil {
-		return err
-	}
-	ref := refOf(summary)
+func (h *Handler) Delete(ctx context.Context, c api.Client, g *resource.Guest) error {
+	ref := refOf(&g.GuestSummary)
 	// PVE refuses to destroy a running container with a bare 500
 	// ("container is running"); say how to get past it instead (#112).
 	// status/current, not the cluster row, which lags behind a recent
@@ -217,32 +210,24 @@ func (h *Handler) Delete(ctx context.Context, c api.Client, name string) error {
 		return err
 	}
 	if status == "running" {
-		return fmt.Errorf("linuxcontainer %q is running — stop it first (pvectl stop lxc %s)", name, name)
+		return fmt.Errorf("linuxcontainer %s is running — stop it first (pvectl stop lxc %s)", g, g.Arg())
 	}
 	return c.DeleteGuest(ctx, ref)
 }
 
 // Start implements resource.Starter.
-func (h *Handler) Start(ctx context.Context, c api.Client, name string) error {
-	summary, err := h.findLxc(ctx, c, name)
-	if err != nil {
-		return err
-	}
-	return c.StartGuest(ctx, refOf(summary))
+func (h *Handler) Start(ctx context.Context, c api.Client, g *resource.Guest) error {
+	return c.StartGuest(ctx, refOf(&g.GuestSummary))
 }
 
 // Stop implements resource.Stopper.
-func (h *Handler) Stop(ctx context.Context, c api.Client, name string) error {
-	summary, err := h.findLxc(ctx, c, name)
-	if err != nil {
-		return err
-	}
-	return c.StopGuest(ctx, refOf(summary))
+func (h *Handler) Stop(ctx context.Context, c api.Client, g *resource.Guest) error {
+	return c.StopGuest(ctx, refOf(&g.GuestSummary))
 }
 
-// Describe implements resource.Handler.
-func (h *Handler) Describe(ctx context.Context, c api.Client, name string, w io.Writer) error {
-	obj, err := h.Get(ctx, c, name, resource.ReadOptions{Detail: true})
+// Describe implements resource.GuestHandler.
+func (h *Handler) Describe(ctx context.Context, c api.Client, g *resource.Guest, w io.Writer) error {
+	obj, err := h.Get(ctx, c, g, resource.ReadOptions{Detail: true})
 	if err != nil {
 		return err
 	}
@@ -295,88 +280,6 @@ func (h *Handler) Describe(ctx context.Context, c api.Client, name string, w io.
 		p("Tags:\t%s", strings.Join(s.Tags, ", "))
 	}
 	return tw.Flush()
-}
-
-// findLxc resolves a container by name among the lxc guests only, so a
-// VM with the same name never interferes (ADR-010 §1). When no
-// container matches but another kind of guest does, the not-found error
-// says so.
-func (h *Handler) findLxc(ctx context.Context, c api.Client, name string) (*api.GuestSummary, error) {
-	guests, err := c.ListGuests(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var matches []api.GuestSummary
-	otherType := ""
-	for _, g := range guests {
-		if g.Name != name {
-			continue
-		}
-		if g.Type == "lxc" {
-			matches = append(matches, g)
-		} else if otherType == "" {
-			otherType = g.Type
-		}
-	}
-	if len(matches) == 0 {
-		if matches, err = namelessByConfig(ctx, c, guests, name); err != nil {
-			return nil, err
-		}
-	}
-	if len(matches) == 0 {
-		// Created a moment ago: no row at all yet (#119).
-		if matches, err = api.NamedOnNodes(ctx, c, "lxc", name); err != nil {
-			return nil, err
-		}
-	}
-	log := verbose.FromContext(ctx)
-	switch {
-	case len(matches) == 1:
-		log.Logf(verbose.LevelResolve, "resolved linuxcontainer %q to vmid %d on node %s",
-			name, matches[0].VMID, matches[0].Node)
-		return &matches[0], nil
-	case len(matches) > 1:
-		ids := make([]string, len(matches))
-		for i, m := range matches {
-			ids[i] = fmt.Sprintf("%d (node %s)", m.VMID, m.Node)
-		}
-		return nil, fmt.Errorf("linuxcontainer %q matches vmids %s; identify it by spec.vmid: %w",
-			name, strings.Join(ids, ", "), api.ErrAmbiguousName)
-	case otherType == "qemu":
-		return nil, fmt.Errorf("linuxcontainer %q: %w (a VirtualMachine has that name: use `vm` instead of `ct`)",
-			name, api.ErrNotFound)
-	case otherType != "":
-		return nil, fmt.Errorf("linuxcontainer %q: %w (a %s guest has that name)", name, api.ErrNotFound, otherType)
-	default:
-		log.Logf(verbose.LevelResolve, "no linuxcontainer named %q among %d cluster guests", name, len(guests))
-		return nil, fmt.Errorf("linuxcontainer %q: %w", name, api.ErrNotFound)
-	}
-}
-
-// namelessByConfig returns the containers whose cluster row has no name
-// yet but whose config carries name as the hostname. A container
-// created moments ago is listed without a name until pvestatd catches
-// up (#116), so a lookup by name that matched no row asks the nameless
-// rows' configs. A row whose container is gone by the time its config
-// is read is skipped.
-func namelessByConfig(ctx context.Context, c api.Client, guests []api.GuestSummary, name string) ([]api.GuestSummary, error) {
-	var matches []api.GuestSummary
-	for i := range guests {
-		if guests[i].Name != "" || guests[i].Type != "lxc" {
-			continue
-		}
-		named, err := nameFromConfig(ctx, c, &guests[i], name)
-		switch {
-		case errors.Is(err, api.ErrNotFound):
-			continue
-		case err != nil:
-			return nil, err
-		}
-		if named.Name == name {
-			matches = append(matches, *named)
-		}
-	}
-	return matches, nil
 }
 
 func refOf(g *api.GuestSummary) *api.GuestRef {
