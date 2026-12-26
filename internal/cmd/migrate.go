@@ -23,7 +23,7 @@ TYPE picks the kind of guest, and NAME is looked up among guests of that
 kind only: a VM and an LXC container may share a name, and a guest of
 another kind is refused with the TYPE that reaches it.
 
-` + vmidHelp + `
+` + vmidOnlyHelp + `
 
 LXC containers migrate only while stopped: --online is rejected for them,
 and a running container must be stopped with "pvectl stop" first.
@@ -54,7 +54,7 @@ one-off operation, so it leaves no trace in any manifest.`,
 			if err != nil {
 				return err
 			}
-			guest, err := findGuest(cmd.Context(), client, reg, gh.GuestKind(), resource.ParseGuestArg(args[1]),
+			guest, err := findGuest(cmd.Context(), client, reg, gh.GuestKind(), resource.ParseGuestArg(args[1], resource.NumberOnly),
 				run)
 			if err != nil {
 				return err

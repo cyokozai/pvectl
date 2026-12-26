@@ -15,7 +15,7 @@ func TestParseGuestArg(t *testing.T) {
 		"120": 120, "web": 0, "120a": 0, "0120": 0, "+120": 0, "-120": 0, "0": 0, "": 0,
 		"99999999999999999999": 0,
 	} {
-		if got := ParseGuestArg(arg); got != (GuestArg{name: arg, vmid: vmid}) {
+		if got := ParseGuestArg(arg, NumberOrName); got != (GuestArg{name: arg, vmid: vmid}) {
 			t.Errorf("ParseGuestArg(%q) = %+v, want vmid %d", arg, got, vmid)
 		}
 	}
@@ -29,7 +29,7 @@ func TestNumberIsNotANameWhileANodeIsUnread(t *testing.T) {
 	f.NodeGuestsErr = map[string]error{"pve1": api.ErrForbidden}
 	ctx := context.Background()
 
-	if g, err := FindGuest(ctx, f, VirtualMachine, ParseGuestArg("140")); !errors.Is(err, api.ErrForbidden) {
+	if g, err := FindGuest(ctx, f, VirtualMachine, ParseGuestArg("140", NumberOrName)); !errors.Is(err, api.ErrForbidden) {
 		t.Errorf("FindGuest(argument 140) = %v, %v, want ErrForbidden", g, err)
 	}
 	if g, err := FindGuest(ctx, f, VirtualMachine, GuestNamed("140")); err != nil || g.VMID != 150 {

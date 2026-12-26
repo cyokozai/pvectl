@@ -20,8 +20,8 @@ pvectl start ct 201          # by vmid
 pvectl delete ct web-01
 ```
 
-A number is taken as a vmid first, and as a name only when no container has
-that vmid ([README.md](README.md#4-verbs)).
+A number is a vmid. Only `get` and `describe` take it as a name when no
+container has that vmid ([README.md](README.md#4-verbs)).
 
 `delete` refuses a running container (the error says to stop it first); run
 `pvectl stop ct web-01` before deleting.

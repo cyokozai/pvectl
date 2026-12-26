@@ -86,7 +86,7 @@ func getNamed(ctx context.Context, c api.Client, reg *resource.Registry, h resou
 	}
 	switch h := h.(type) {
 	case resource.GuestHandler:
-		guests := findGuests(ctx, c, reg, h.GuestKind(), args, guestCommand{verb: "get"})
+		guests := findGuests(ctx, c, reg, h.GuestKind(), args, resource.NumberOrName, guestCommand{verb: "get"})
 		return read(len(guests), func(ctx context.Context, i int) ([]printer.Object, error) {
 			if guests[i].err != nil {
 				return nil, guests[i].err

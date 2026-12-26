@@ -16,9 +16,10 @@ func newDeleteCmd(f *cliopt.Factory, reg *resource.Registry) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "delete (TYPE NAME|VMID... | -f FILENAME)",
 		Short: "Delete resources by name, vmid, or manifest",
-		Long: "Delete resources by name, vmid, or manifest.\n\n" + vmidHelp + `
+		Long: "Delete resources by name, vmid, or manifest.\n\n" + vmidOnlyHelp + `
 
-With -f, metadata.name is always a name.`,
+With -f, metadata.name is always a name. If the manifest has a spec.vmid,
+only the guest that has both is deleted.`,
 		Example: `  pvectl delete vm web-server
   pvectl delete vm 120
   pvectl delete -f vm.yaml`,
@@ -45,8 +46,12 @@ With -f, metadata.name is always a name.`,
 					if err != nil {
 						return err
 					}
+					vmid, err := declaredVMID(obj)
+					if err != nil {
+						return err
+					}
 					guest, err := findGuest(cmd.Context(), client, reg, deleter.GuestKind(),
-						resource.GuestNamed(obj.Metadata.Name), guestCommand{verb: "delete"})
+						resource.GuestDeclared(obj.Metadata.Name, vmid), guestCommand{verb: "delete"})
 					if err != nil {
 						return err
 					}
@@ -75,6 +80,18 @@ With -f, metadata.name is always a name.`,
 	cmd.Flags().StringArrayVarP(&filenames, "filename", "f", nil,
 		"manifest file, directory, or - for stdin (repeatable)")
 	return cmd
+}
+
+// declaredVMID reads spec.vmid, nil if the manifest has none. The rest of
+// the spec is not checked: a delete does not use it.
+func declaredVMID(obj *runtime.Unstructured) (*int, error) {
+	var spec struct {
+		VMID *int `yaml:"vmid"`
+	}
+	if err := obj.Spec.Decode(&spec); err != nil {
+		return nil, fmt.Errorf("%s: spec.vmid: %w", obj.Source, err)
+	}
+	return spec.VMID, nil
 }
 
 // asDeleter narrows a handler to the optional delete capability.

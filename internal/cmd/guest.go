@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -15,6 +16,11 @@ import (
 const vmidHelp = `A VM or an LXC container is given by its name or its vmid. A number is
 taken as a vmid first, and as a name only when no guest of that TYPE has
 the vmid. Use the vmid when several guests share a name.`
+
+// vmidOnlyHelp is vmidHelp for the commands that act on a guest.
+const vmidOnlyHelp = `A VM or an LXC container is given by its name or its vmid. A number is
+always a vmid here, never a name. Use the vmid when several guests share
+a name.`
 
 // guestCommand is the command line being run, less TYPE and NAME, for
 // the errors that suggest the same command with another guest.
@@ -47,13 +53,28 @@ func findGuest(ctx context.Context, c api.Client, reg *resource.Registry, kind r
 			return nil, fmt.Errorf("%w; name one by its vmid, for example: %s", err, hint)
 		}
 	}
-	if missing, ok := errors.AsType[*resource.GuestNotFoundError](err); ok && missing.Other != nil {
-		// Suggest only a TYPE this registry has.
-		if other, ok := resource.GuestKindOf(missing.Other.Type); ok {
-			hint := run.with(other, missing.Other.VMID)
-			if _, lookupErr := reg.Lookup(other.Arg); lookupErr == nil && hint != "" {
-				return nil, fmt.Errorf("%w; use: %s", err, hint)
+	if missing, ok := errors.AsType[*resource.GuestNotFoundError](err); ok {
+		var hints []string
+		if missing.Other != nil {
+			// Suggest only a TYPE this registry has.
+			if other, ok := resource.GuestKindOf(missing.Other.Type); ok {
+				hint := run.with(other, missing.Other.VMID)
+				if _, lookupErr := reg.Lookup(other.Arg); lookupErr == nil && hint != "" {
+					hints = append(hints, hint)
+				}
 			}
+		}
+		intro := "use"
+		if len(missing.Named) > 0 {
+			if hint := run.with(kind, missing.Named[0].VMID); hint != "" {
+				hints = append(hints, hint)
+			}
+			if len(missing.Named) > 1 {
+				intro = "name one by its vmid, for example"
+			}
+		}
+		if len(hints) > 0 {
+			return nil, fmt.Errorf("%w; %s: %s", err, intro, strings.Join(hints, "; or: "))
 		}
 	}
 	return g, err
@@ -69,12 +90,12 @@ type foundGuest struct {
 // given twice kept once.
 //
 // All of them are resolved before the command acts on any: after
-// "delete vm web" has removed vmid 120, a later 120 would no longer be a
-// vmid and could match another guest by name.
-func findGuests(ctx context.Context, c api.Client, reg *resource.Registry, kind resource.GuestKind, args []string, run guestCommand) []foundGuest {
+// "delete vm web" has removed vmid 120, a later 120 would no longer be
+// found, though it means the same guest.
+func findGuests(ctx context.Context, c api.Client, reg *resource.Registry, kind resource.GuestKind, args []string, rule resource.NumberRule, run guestCommand) []foundGuest {
 	all := make([]foundGuest, len(args))
 	resource.ForEach(ctx, len(args), 0, func(ctx context.Context, i int) {
-		all[i].Guest, all[i].err = findGuest(ctx, c, reg, kind, resource.ParseGuestArg(args[i]), run)
+		all[i].Guest, all[i].err = findGuest(ctx, c, reg, kind, resource.ParseGuestArg(args[i], rule), run)
 	})
 	seen := map[int]bool{}
 	var found []foundGuest
@@ -96,7 +117,7 @@ func findGuests(ctx context.Context, c api.Client, reg *resource.Registry, kind 
 // minutes, so each later guest is looked up again before its turn.
 func forEachGuest(cmd *cobra.Command, c api.Client, reg *resource.Registry, h resource.GuestHandler, args []string, verb, done string,
 	act func(context.Context, api.Client, *resource.Guest) error) error {
-	for i, f := range findGuests(cmd.Context(), c, reg, h.GuestKind(), args, guestCommand{verb: verb}) {
+	for i, f := range findGuests(cmd.Context(), c, reg, h.GuestKind(), args, resource.NumberOnly, guestCommand{verb: verb}) {
 		guest, err := f.Guest, f.err
 		if err == nil && i > 0 {
 			guest, err = resource.RefreshGuest(cmd.Context(), c, h.GuestKind(), guest)
