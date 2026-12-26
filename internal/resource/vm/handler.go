@@ -159,23 +159,17 @@ func (h *Handler) List(ctx context.Context, c api.Client, opts resource.ReadOpti
 	vms := make([]*VM, len(summaries))
 	if opts.Detail {
 		resource.ForEach(ctx, len(summaries), opts.Concurrency, func(ctx context.Context, i int) {
-			vms[i] = readDetail(ctx, c, summaries[i])
+			vms[i] = readDetail(ctx, c, summaries[i].GuestSummary)
 		})
 		if opts.RequireConfig {
-			var errs []error
-			for _, obj := range vms {
-				if obj.configErr != nil {
-					errs = append(errs, fmt.Errorf("virtualmachine %q (vmid %d): config not read, so its spec cannot be printed: %w",
-						obj.Metadata.Name, obj.Status.VMID, obj.configErr))
-				}
-			}
-			if err := errors.Join(errs...); err != nil {
+			vms, err = resource.WithConfig(ctx, opts, "virtualmachine", summaries, vms, func(o *VM) error { return o.configErr })
+			if err != nil {
 				return nil, err
 			}
 		}
 	} else {
 		for i, g := range summaries {
-			vms[i] = newVMFromSummary(g)
+			vms[i] = newVMFromSummary(g.GuestSummary)
 		}
 	}
 

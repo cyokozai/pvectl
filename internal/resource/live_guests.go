@@ -2,6 +2,8 @@ package resource
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"time"
 
 	"github.com/cyokozai/pvectl/internal/api"
@@ -13,6 +15,15 @@ import (
 // instead of waiting through the SDK's retries.
 const liveReadTimeout = 5 * time.Second
 
+// ListedGuest is one guest of ListLiveGuests.
+type ListedGuest struct {
+	api.GuestSummary
+	// Unlisted: the cluster list has no row for the guest, only its
+	// node's own list does. Its create may not be finished, or it was
+	// just deleted, so its config may not be readable.
+	Unlisted bool
+}
+
 // ListLiveGuests returns the guests of guestType ("qemu" or "lxc") in
 // the cluster list, brought up to date from each online node's own
 // guest list. The cluster list lags a few seconds behind a create, start
@@ -21,17 +32,17 @@ const liveReadTimeout = 5 * time.Second
 //
 // A node that cannot be read leaves its guests as the cluster list has
 // them: that must not take away the table.
-func ListLiveGuests(ctx context.Context, c api.Client, guestType string) ([]api.GuestSummary, error) {
+func ListLiveGuests(ctx context.Context, c api.Client, guestType string) ([]ListedGuest, error) {
 	all, err := c.ListGuests(ctx)
 	if err != nil {
 		return nil, err
 	}
-	var guests []api.GuestSummary
+	var guests []ListedGuest
 	index := map[int]int{} // vmid -> position in guests
 	for _, g := range all {
 		if g.Type == guestType {
 			index[g.VMID] = len(guests)
-			guests = append(guests, g)
+			guests = append(guests, ListedGuest{GuestSummary: g})
 		}
 	}
 
@@ -58,14 +69,38 @@ func ListLiveGuests(ctx context.Context, c api.Client, guestType string) ([]api.
 	for _, rows := range live {
 		for _, g := range rows {
 			if i, ok := index[g.VMID]; ok {
-				guests[i] = withLive(guests[i], g)
+				guests[i].GuestSummary = withLive(guests[i].GuestSummary, g)
 			} else {
 				index[g.VMID] = len(guests)
-				guests = append(guests, g)
+				guests = append(guests, ListedGuest{GuestSummary: g, Unlisted: true})
 			}
 		}
 	}
 	return guests, nil
+}
+
+// WithConfig returns the objects whose config was read, for the outputs
+// that print spec. objs[i] was built from guests[i], and configErr says
+// why its config was not read, if it was not. An Unlisted guest without
+// a config is left out with a warning (#155); any other fails the call,
+// and so does every one when the command was canceled or has no Warn.
+func WithConfig[T any](ctx context.Context, opts ReadOptions, kind string, guests []ListedGuest, objs []T, configErr func(T) error) ([]T, error) {
+	var read []T
+	var errs []error
+	for i, g := range guests {
+		err := configErr(objs[i])
+		switch {
+		case err == nil:
+			read = append(read, objs[i])
+		case g.Unlisted && opts.Warn != nil && ctx.Err() == nil:
+			opts.Warn(fmt.Sprintf("%s %q (vmid %d, node %s) left out: only its node lists it, not the cluster, and its config was not read: %v",
+				kind, g.Name, g.VMID, g.Node, err))
+		default:
+			errs = append(errs, fmt.Errorf("%s %q (vmid %d): config not read, so its spec cannot be printed: %w",
+				kind, g.Name, g.VMID, err))
+		}
+	}
+	return read, errors.Join(errs...)
 }
 
 // LiveGuest is ListLiveGuests for one guest already resolved: it reads

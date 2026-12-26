@@ -42,6 +42,10 @@ type Guest struct {
 	// list has the guest too: a migration read on the source before the
 	// move and on the target after it (#152).
 	AlsoListedOn string
+	// ConfigMissing answers GET .../config as for a guest without a
+	// config file, while the lists still have it: a create not finished
+	// yet, or a guest just deleted (#155).
+	ConfigMissing bool
 	// Pool is the resource pool the guest was created into.
 	Pool   string
 	Config map[string]any
@@ -509,6 +513,7 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		g, ok := s.guests[vmid]
 		var config map[string]any
+		missing := ok && g.ConfigMissing
 		if ok {
 			config = map[string]any{}
 			for k, v := range g.Config {
@@ -516,6 +521,14 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		s.mu.Unlock()
+		if missing {
+			dir := "qemu-server"
+			if m[2] == "lxc" {
+				dir = "lxc"
+			}
+			writeAPIError(w, fmt.Sprintf("Configuration file 'nodes/%s/%s/%d.conf' does not exist", m[1], dir, vmid))
+			return
+		}
 		if !ok {
 			if m[2] == "lxc" {
 				// A JSON error body, as Proxmox VE sends: the SDK treats it

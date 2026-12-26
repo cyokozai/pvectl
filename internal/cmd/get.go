@@ -44,6 +44,7 @@ func newGetCmd(f *cliopt.Factory, reg *resource.Registry) *cobra.Command {
 				Detail:        format == printer.FormatWide || format == printer.FormatYAML || format == printer.FormatJSON,
 				RequireConfig: format == printer.FormatYAML || format == printer.FormatJSON,
 				Table:         format == printer.FormatTable || format == printer.FormatWide,
+				Warn:          func(msg string) { fmt.Fprintf(cmd.ErrOrStderr(), "Warning: %s\n", msg) },
 			}
 			var objs []printer.Object
 			if len(args) == 1 {
