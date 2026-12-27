@@ -117,6 +117,37 @@ func TestDecode(t *testing.T) {
 	})
 }
 
+func TestDecodeNullKeys(t *testing.T) {
+	for name, tc := range map[string]struct {
+		doc  string
+		want string // "" if the document is fine
+	}{
+		"tilde":          {vmManifest + "~: 904\n", "line 12: a key is null"},
+		"tagged":         {vmManifest + "!!null '': 904\n", "line 12: a key is null"},
+		"alias to null":  {vmManifest + "  a: &none\n  *none : 904\n", "line 13: a key is null"},
+		"flow mapping":   {vmManifest + "  a: [{b: {null: 904}}]\n", "line 12: a key is null"},
+		"nothing":        {vmManifest + "  ?\n  : 904\n", "line 12: a key is null"},
+		"under a merge":  {vmManifest + "  <<: {~: 904}\n", "line 12: a key is null"},
+		"label":          {strings.Replace(vmManifest, "app: web", "~: web", 1), "line 7: a key is null"},
+		"status":         {vmManifest + "status:\n  ~: 904\n", "line 13: a key is null"},
+		"two of them":    {"~: 1\n" + vmManifest + "~: 904\n", "line 13: a key is null"},
+		"quoted null":    {strings.Replace(vmManifest, "app: web", "'null': web", 1), ""},
+		"null value":     {vmManifest + "  a: ~\n", ""},
+		"merge":          {vmManifest + "  a: &a {b: 1}\n  c:\n    <<: *a\n", ""},
+		"null documents": {"null\n---\n" + vmManifest + "---\n~\n", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			objs, err := Decode(strings.NewReader(tc.doc), "vm.yaml")
+			switch {
+			case tc.want == "" && (err != nil || len(objs) != 1):
+				t.Errorf("Decode() = %d objects, error = %v, want one object", len(objs), err)
+			case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+				t.Errorf("Decode() error = %v, want %s", err, tc.want)
+			}
+		})
+	}
+}
+
 func TestDecodeFiles(t *testing.T) {
 	t.Run("multiple files preserve order", func(t *testing.T) {
 		dir := t.TempDir()

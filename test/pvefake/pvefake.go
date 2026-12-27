@@ -278,7 +278,9 @@ func (s *Server) FailNext(op, exitStatus string) {
 
 // AfterNext runs change once the next task of the given operation is
 // done, before its answer is sent: somebody else at work on the cluster
-// while a command runs. change may call the Server's methods.
+// while a command runs. change may call the Server's methods. The
+// operation "list" is no task but the read of a node's own guest list,
+// whose answer is the one from before the change.
 func (s *Server) AfterNext(op string, change func()) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -963,13 +965,21 @@ func (s *Server) finishTask(w http.ResponseWriter, node, op string) {
 	if s.dropTaskStatus > 0 {
 		w.Header().Set("Connection", "close")
 	}
+	s.mu.Unlock()
+	s.runAfterNext(op)
+	writeData(w, upid)
+}
+
+// runAfterNext makes the change that AfterNext set for op, if any. The
+// caller does not hold s.mu.
+func (s *Server) runAfterNext(op string) {
+	s.mu.Lock()
 	change := s.afterNext[op]
 	delete(s.afterNext, op)
 	s.mu.Unlock()
 	if change != nil {
 		change()
 	}
-	writeData(w, upid)
 }
 
 // materializeDisks rewrites the allocation form a manifest sends
@@ -1165,7 +1175,6 @@ func (s *Server) handleNodeGuests(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	list := []any{}
 	for _, g := range s.guests {
 		if (g.Node != m[1] && g.AlsoListedOn != m[1]) || g.Type != m[2] {
@@ -1188,6 +1197,8 @@ func (s *Server) handleNodeGuests(w http.ResponseWriter, r *http.Request) {
 		}
 		list = append(list, row)
 	}
+	s.mu.Unlock()
+	s.runAfterNext("list")
 	writeData(w, list)
 }
 

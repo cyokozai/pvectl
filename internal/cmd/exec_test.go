@@ -179,7 +179,7 @@ func TestExecRejectsTypeMismatch(t *testing.T) {
 		if !strings.Contains(err.Error(), "LinuxContainer") {
 			t.Errorf("error %q does not name the guest's kind", err)
 		}
-		if strings.Contains(err.Error(), "pvectl exec lxc") {
+		if strings.Contains(err.Error(), " exec lxc ") { // --config comes before the verb
 			t.Errorf("error %q points at a TYPE this registry does not have", err)
 		}
 		if len(e.fake.Execs) != 0 {

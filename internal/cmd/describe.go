@@ -26,11 +26,12 @@ func newDescribeCmd(f *cliopt.Factory, reg *resource.Registry) *cobra.Command {
 			}
 			switch h := h.(type) {
 			case resource.GuestHandler:
-				for _, f := range findGuests(cmd.Context(), client, reg, targetsOf(h, args[1:], resource.NumberOrName, nil), guestCommand{f: f, verb: "describe"}) {
-					if f.err != nil {
-						return f.err
+				for _, t := range findGuests(cmd.Context(), client, reg, targetsOf(h, args[1:], resource.NumberOrName, nil), guestCommand{f: f, verb: "describe"}) {
+					guest, err := t.current(cmd.Context(), client)
+					if err != nil {
+						return err
 					}
-					if err := h.Describe(cmd.Context(), client, f.Guest, cmd.OutOrStdout()); err != nil {
+					if err := h.Describe(cmd.Context(), client, guest, cmd.OutOrStdout()); err != nil {
 						return err
 					}
 				}

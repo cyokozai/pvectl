@@ -128,7 +128,17 @@ func targetsOf(h resource.GuestHandler, args []string, rule resource.NumberRule,
 type foundGuest struct {
 	guestTarget
 	*resource.Guest
-	err error
+	err    error
+	waited bool // for the lookup of another target
+}
+
+// current is the guest to act on or to show now, which is t.Guest looked
+// up again if there was time for its vmid to change hands.
+func (t foundGuest) current(ctx context.Context, c api.Client) (*resource.Guest, error) {
+	if t.err != nil || !t.waited {
+		return t.Guest, t.err
+	}
+	return resource.RefreshGuest(ctx, c, t.h.GuestKind(), t.Guest)
 }
 
 // findGuests resolves the targets of a command, in order, with a guest
@@ -141,6 +151,7 @@ func findGuests(ctx context.Context, c api.Client, reg *resource.Registry, targe
 	all := make([]foundGuest, len(targets))
 	resource.ForEach(ctx, len(targets), 0, func(ctx context.Context, i int) {
 		all[i].guestTarget = targets[i]
+		all[i].waited = len(targets) > 1
 		all[i].Guest, all[i].err = findGuest(ctx, c, reg, targets[i].h.GuestKind(), targets[i].arg, run)
 	})
 	seen := map[int]bool{}
@@ -159,8 +170,9 @@ func findGuests(ctx context.Context, c api.Client, reg *resource.Registry, targe
 
 // forEachGuest acts on every target and prints one result line each. It
 // does nothing if any target does not resolve, and stops at the first
-// action that fails. Acting on one guest can take minutes, so each later
-// guest is looked up again before its turn.
+// action that fails. Looking up the others and acting on them can take
+// minutes, so with several targets each guest is looked up again before
+// its turn.
 func forEachGuest(cmd *cobra.Command, f *cliopt.Factory, c api.Client, reg *resource.Registry, targets []guestTarget, verb, done string) error {
 	found := findGuests(cmd.Context(), c, reg, targets, guestCommand{f: f, verb: verb})
 	for _, t := range found {
@@ -168,13 +180,10 @@ func forEachGuest(cmd *cobra.Command, f *cliopt.Factory, c api.Client, reg *reso
 			return t.err
 		}
 	}
-	for i, t := range found {
-		guest := t.Guest
-		if i > 0 {
-			var err error
-			if guest, err = resource.RefreshGuest(cmd.Context(), c, t.h.GuestKind(), guest); err != nil {
-				return err
-			}
+	for _, t := range found {
+		guest, err := t.current(cmd.Context(), c)
+		if err != nil {
+			return err
 		}
 		if err := t.act(cmd.Context(), c, guest); err != nil {
 			return withGlobalArgs(f, err)

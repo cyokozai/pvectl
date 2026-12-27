@@ -195,8 +195,62 @@ func TestLaterGuestChangedMeanwhile(t *testing.T) {
 	}
 }
 
-// The check costs two reads for each guest after the first, and none for
-// a single guest.
+// While the command looks up the second guest, which only its node lists
+// so far, somebody else gives the vmid of the first to another guest.
+func TestFirstGuestChangedDuringTheLookups(t *testing.T) {
+	for _, g := range guestTypes {
+		refusal := fmt.Sprintf(`vmid 120 is no longer %s "a": it changed after pvectl looked it up, so nothing was done to it`, g.id)
+		newChanging := func(t *testing.T) *env {
+			fresh := g.guest(130, "b", "stopped", 1, 512)
+			fresh.Unlisted = true
+			e := newNodesEnv(t, g.guest(120, "a", "stopped", 1, 512), fresh)
+			e.server.AfterNext("list", func() { e.server.AddGuest(g.guest(120, "other", "stopped", 1, 512)) })
+			return e
+		}
+		for _, args := range [][]string{
+			{"delete", g.arg, "a", "b"},
+			{"delete", g.arg, "120", "b"},
+			{"start", g.arg, "a", "b"},
+			{"stop", g.arg, "a", "b"},
+			{"describe", g.arg, "a", "b"},
+			{"describe", g.arg, "120", "b"},
+			{"delete", "-f", writeDocs(t, guestDoc(g, "a", ""), guestDoc(g, "b", ""))},
+			{"delete", "-f", writeDocs(t, guestDoc(g, "a", "120"), guestDoc(g, "b", ""))},
+		} {
+			t.Run(g.arg+"/"+strings.Join(args[:2], " ")+"/"+args[len(args)-2], func(t *testing.T) {
+				e := newChanging(t)
+				stdout, _, err := e.run(t, args...)
+				if err == nil || err.Error() != refusal || stdout != "" {
+					t.Errorf("stdout = %q, error = %v\nwant    %s", stdout, err, refusal)
+				}
+				assertNoWrites(t, e)
+			})
+		}
+	}
+}
+
+// describe shows no guest that took the vmid of a later argument while
+// it was at work on the earlier ones.
+func TestDescribeLaterGuestChangedMeanwhile(t *testing.T) {
+	for _, g := range guestTypes {
+		t.Run(g.arg, func(t *testing.T) {
+			fresh := g.guest(120, "a", "stopped", 1, 512)
+			fresh.Unlisted = true
+			e := newNodesEnv(t, fresh, g.guest(130, "b", "stopped", 1, 512))
+			e.server.AfterNext("list", func() { e.server.AddGuest(g.guest(130, "other", "stopped", 1, 512)) })
+			stdout, _, err := e.run(t, "describe", g.arg, "a", "b")
+			if err == nil || !strings.Contains(err.Error(), "vmid 130 is no longer") {
+				t.Errorf("error = %v, want vmid 130 refused", err)
+			}
+			if !strings.Contains(stdout, "a") || strings.Contains(stdout, "other") {
+				t.Errorf("stdout = %q, want guest a and not the guest named other", stdout)
+			}
+		})
+	}
+}
+
+// The check costs one read for each guest, the cluster list again after
+// each write, and nothing for a single guest.
 func TestLaterGuestCheckCost(t *testing.T) {
 	for _, g := range guestTypes {
 		reads := func(args ...string) []string {
@@ -210,9 +264,14 @@ func TestLaterGuestCheckCost(t *testing.T) {
 		if got, want := reads("a"), []string{list}; !slices.Equal(got, want) {
 			t.Errorf("start %s a reads %q, want %q", g.arg, got, want)
 		}
-		config := "GET /api2/json/nodes/pve1/" + g.api + "/130/config"
-		if got, want := reads("a", "b"), []string{list, list, config}; !slices.Equal(got, want) {
+		configA := "GET /api2/json/nodes/pve1/" + g.api + "/120/config"
+		configB := "GET /api2/json/nodes/pve1/" + g.api + "/130/config"
+		if got, want := reads("a", "b"), []string{list, configA, list, configB}; !slices.Equal(got, want) {
 			t.Errorf("start %s a b reads %q, want %q", g.arg, got, want)
+		}
+		// Given twice, it is one guest, but both lookups took their time.
+		if got, want := reads("a", "120"), []string{list, configA}; !slices.Equal(got, want) {
+			t.Errorf("start %s a 120 reads %q, want %q", g.arg, got, want)
 		}
 	}
 }

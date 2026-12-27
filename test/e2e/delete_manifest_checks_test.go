@@ -97,6 +97,49 @@ func TestManifestWithAnUnknownKeyOutsideTheSpec(t *testing.T) {
 	}
 }
 
+// YAML reads ~ and null before a colon as a key that is null, and the
+// decoder skips its line. The value may be the vmid that a template meant
+// to write, so every command refuses it.
+func TestManifestWithANullKey(t *testing.T) {
+	for _, g := range guestTypes {
+		valid := creatableDoc(g, "web", "")
+		specLine := strings.Count(valid, "\n") + 1
+		for _, tc := range []struct {
+			name, doc string
+			line      int
+		}{
+			{"top level", "~: 904\n" + valid, 1},
+			{"metadata", strings.Replace(valid, "metadata:\n", "metadata:\n  null: 904\n", 1), 4},
+			{"spec", valid + "  ~: 904\n", specLine},
+			{"list in the spec", valid + "  networks:\n    - name: net0\n      bridge: vmbr0\n      ~: 904\n", specLine + 3},
+			{"second document", creatableDoc(g, "db", "") + "---\n" + valid + "  ~: 904\n", 2 * specLine},
+		} {
+			for _, verb := range []string{"apply --dry-run=client", "apply", "diff", "delete"} {
+				t.Run(g.arg+"/"+tc.name+"/"+verb, func(t *testing.T) {
+					e := newNodesEnv(t, g.guest(903, "web", "stopped", 1, 512), g.guest(905, "db", "stopped", 1, 512))
+					path := writeDocs(t, tc.doc)
+					stdout, _, err := e.run(t, append(strings.Fields(verb), "-f", path)...)
+					if err == nil {
+						t.Fatalf("stdout = %q, want an error", stdout)
+					}
+					for _, want := range []string{path, fmt.Sprintf("line %d: a key is null", tc.line)} {
+						if !strings.Contains(err.Error(), want) {
+							t.Errorf("error = %v\nwant    %s", err, want)
+						}
+					}
+					// The temporary path can have these digits in it.
+					if strings.Contains(strings.ReplaceAll(err.Error(), path, ""), "904") {
+						t.Errorf("error = %v, want one that does not quote the value", err)
+					}
+					if got := e.server.Requests(); len(got) > 0 {
+						t.Errorf("requests = %q, want none", got)
+					}
+				})
+			}
+		}
+	}
+}
+
 // What get prints is a manifest that every command takes as it is.
 func TestManifestCommandsTakeWhatGetPrints(t *testing.T) {
 	for arg, doc := range map[string]string{"vm": fmt.Sprintf(manifestTemplate, 1, 512), "lxc": ctManifest} {
@@ -159,6 +202,7 @@ func TestRefusedDeleteManifestSaysHowToDeleteWithoutIt(t *testing.T) {
 			{"unreadable vmid", guestDoc(g, "web", "abc"), g.arg},
 			{"empty vmid", guestDoc(g, "web", "~"), g.arg},
 			{"unknown key outside the spec", "vmid: 904\n" + guestDoc(g, "web", ""), "TYPE"},
+			{"null key", guestDoc(g, "web", "") + "  ~: 904\n", "TYPE"},
 		} {
 			for _, flags := range [][]string{nil, {"--context", "e2e"}} {
 				t.Run(strings.Join(append([]string{g.arg, tc.name}, flags...), "/"), func(t *testing.T) {
