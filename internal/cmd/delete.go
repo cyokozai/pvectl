@@ -101,25 +101,18 @@ func deleteTarget(f *cliopt.Factory, reg *resource.Registry, obj *runtime.Unstru
 	return guestTarget{h: deleter, arg: resource.GuestDeclared(obj.Metadata.Name, vmid), act: deleter.Delete}, nil
 }
 
-// declaredVMID is the manifest's spec.vmid, nil if it has none. A
-// spec.vmid with no value is an error: whoever wrote the line, or the
-// template that filled it, meant one guest.
+// declaredVMID is the manifest's spec.vmid, nil if it has none.
 func declaredVMID(obj *runtime.Unstructured) (*int, error) {
+	if err := refuseEmptyVMID(obj, "delete"); err != nil {
+		return nil, err
+	}
 	var spec struct {
-		VMID yaml.Node `yaml:"vmid"`
+		VMID *int `yaml:"vmid"`
 	}
-	var vmid *int
-	err := obj.Spec.Decode(&spec)
-	if err == nil {
-		err = spec.VMID.Decode(&vmid)
-	}
-	if err != nil {
+	if err := obj.Spec.Decode(&spec); err != nil {
 		return nil, fmt.Errorf("%s: spec.vmid cannot be read: %w", obj.Source, config.WithoutValues(err))
 	}
-	if vmid == nil && !spec.VMID.IsZero() {
-		return nil, fmt.Errorf("%s: spec.vmid has no value; fill it in, or remove the line to delete by metadata.name alone", obj.Source)
-	}
-	return vmid, nil
+	return spec.VMID, nil
 }
 
 // withoutManifestHint adds to a refused manifest how to delete its guest

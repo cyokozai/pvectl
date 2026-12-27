@@ -168,27 +168,57 @@ func TestManifestCommandsTakeWhatGetPrints(t *testing.T) {
 }
 
 // A vmid with no value, as a template leaves it when its variable is
-// empty, is not a manifest without one.
-func TestDeleteManifestWithAnEmptyVMID(t *testing.T) {
+// empty, is not a manifest without one: every command refuses it, where
+// the name alone could mean another guest.
+func TestManifestWithAnEmptyVMID(t *testing.T) {
 	for _, g := range guestTypes {
 		for name, doc := range map[string]string{
-			"nothing": guestDoc(g, "web", " "),
-			"tilde":   guestDoc(g, "web", "~"),
-			"null":    guestDoc(g, "web", "null"),
-			"alias":   strings.Replace(guestDoc(g, "web", "*empty"), "spec:\n", "spec:\n  pool: &empty\n", 1),
+			"nothing": creatableDoc(g, "web", " "),
+			"tilde":   creatableDoc(g, "web", "~"),
+			"null":    creatableDoc(g, "web", "null"),
+			"alias":   strings.Replace(creatableDoc(g, "web", "*empty"), "spec:\n", "spec:\n  pool: &empty\n", 1),
 		} {
-			t.Run(g.arg+"/"+name, func(t *testing.T) {
-				e := newNodesEnv(t, g.guest(903, "web", "stopped", 1, 512))
-				path := writeDocs(t, doc)
-				stdout, _, err := e.run(t, "delete", "-f", path)
-				if want := path + ": spec.vmid has no value"; err == nil || !strings.HasPrefix(err.Error(), want) {
-					t.Errorf("stdout = %q, error = %v\nwant    %s", stdout, err, want)
-				}
-				if got := e.server.Requests(); len(got) > 0 {
-					t.Errorf("requests = %q, want none", got)
-				}
-			})
+			for _, verb := range []string{"apply --dry-run=client", "apply --dry-run=server", "apply", "diff", "delete"} {
+				t.Run(g.arg+"/"+name+"/"+verb, func(t *testing.T) {
+					e := newNodesEnv(t, g.guest(903, "web", "stopped", 1, 512))
+					path := writeDocs(t, doc)
+					words := strings.Fields(verb)
+					stdout, stderr, err := e.run(t, append(words, "-f", path)...)
+					if err == nil {
+						t.Errorf("stdout = %q, want an error", stdout)
+					}
+					// apply reports each document on stderr, the others return the error.
+					want := path + ": spec.vmid has no value; fill it in, or remove the line to " + words[0] + " by metadata.name alone"
+					if got := fmt.Sprint(stderr, err); !strings.Contains(got, want) {
+						t.Errorf("error = %s\nwant    %s", got, want)
+					}
+					if got := e.server.Requests(); len(got) > 0 {
+						t.Errorf("requests = %q, want none", got)
+					}
+				})
+			}
 		}
+	}
+}
+
+// Without the spec.vmid line, apply and diff still find the guest by name.
+func TestManifestWithoutAVMIDMeansTheName(t *testing.T) {
+	for _, g := range guestTypes {
+		t.Run(g.arg, func(t *testing.T) {
+			e := newNodesEnv(t, g.guest(903, "web", "stopped", 1, 512))
+			path := writeDocs(t, creatableDoc(g, "web", "")+"  description: by name\n")
+			mustRun(t, e, "apply", "--dry-run=client", "-f", path)
+			if stdout := mustRun(t, e, "apply", "--dry-run=server", "-f", path); !strings.Contains(stdout, "/web configured") {
+				t.Errorf("apply --dry-run=server: stdout = %q, want web configured", stdout)
+			}
+			if stdout, _, err := e.run(t, "diff", "-f", path); !strings.Contains(stdout, "by name") {
+				t.Errorf("diff: stdout = %q, error = %v, want the description", stdout, err)
+			}
+			mustRun(t, e, "apply", "-f", path)
+			if got := e.server.Guest(903).Config["description"]; !strings.Contains(fmt.Sprint(got), "by name") {
+				t.Errorf("description of vmid 903 = %v, want it updated", got)
+			}
+		})
 	}
 }
 
