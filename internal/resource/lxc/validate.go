@@ -26,7 +26,8 @@ const maxVLANTag = 4094
 
 // validateSpec checks a decoded manifest before any API call. All
 // problems are reported at once. It accepts both create and update
-// manifests; validateForCreate adds what only a create needs.
+// manifests; validateForCreate adds what only a create needs. No problem
+// quotes a value: it can be a secret written in the wrong field.
 func validateSpec(name string, spec *Spec) error {
 	var errs []string
 
@@ -41,10 +42,10 @@ func validateSpec(name string, spec *Spec) error {
 			"when it is omitted, and it cannot be changed after create (ADR-010 §3)")
 	}
 	if spec.VMID != nil && *spec.VMID < 100 {
-		errs = append(errs, fmt.Sprintf("spec.vmid must be >= 100, got %d", *spec.VMID))
+		errs = append(errs, "spec.vmid must be >= 100")
 	}
 	if !validRunStrategy(spec.RunStrategy) {
-		errs = append(errs, fmt.Sprintf("spec.runStrategy %q must be one of %s", spec.RunStrategy, strings.Join(runStrategyNames(), " / ")))
+		errs = append(errs, "spec.runStrategy must be one of "+strings.Join(runStrategyNames(), " / "))
 	}
 	if spec.OSTemplate != nil {
 		errs = append(errs, osTemplateErrors(*spec.OSTemplate)...)
@@ -88,8 +89,6 @@ func validateForCreate(name string, spec *Spec) error {
 }
 
 // osTemplateErrors checks the two exclusive osTemplate forms (ADR-010 §4).
-// It does not quote either: a URL, also one written as the volid, can hold
-// a password.
 func osTemplateErrors(t OSTemplate) []string {
 	var errs []string
 	switch {
@@ -117,7 +116,7 @@ func osTemplateErrors(t OSTemplate) []string {
 		if t.SHA256 == "" {
 			errs = append(errs, "spec.osTemplate.sha256 is required with url")
 		} else if !rxSHA256.MatchString(t.SHA256) {
-			errs = append(errs, fmt.Sprintf("spec.osTemplate.sha256 %q must be 64 hex digits", t.SHA256))
+			errs = append(errs, "spec.osTemplate.sha256 must be 64 hex digits, as sha256sum prints")
 		}
 		if t.Storage == "" {
 			errs = append(errs, "spec.osTemplate.storage is required with url")
@@ -134,7 +133,7 @@ func volumeErrors(spec *Spec) []string {
 			errs = append(errs, "spec.rootfs.storage is required")
 		}
 		if parseSizeBytes(fs.Size) <= 0 {
-			errs = append(errs, fmt.Sprintf("spec.rootfs.size %q must be a size like 8G", fs.Size))
+			errs = append(errs, "spec.rootfs.size must be a size like 8G")
 		}
 	}
 	seen := map[string]bool{}
@@ -142,7 +141,7 @@ func volumeErrors(spec *Spec) []string {
 		where := fmt.Sprintf("spec.mountPoints[%d]", i)
 		switch {
 		case !rxMountKey.MatchString(mp.Name):
-			errs = append(errs, fmt.Sprintf("%s.name %q must be a mount point slot like mp0", where, mp.Name))
+			errs = append(errs, where+".name must be a mount point slot like mp0")
 		case seen[mp.Name]:
 			errs = append(errs, fmt.Sprintf("%s.name %q is declared more than once", where, mp.Name))
 		}
@@ -151,10 +150,10 @@ func volumeErrors(spec *Spec) []string {
 			errs = append(errs, where+".storage is required")
 		}
 		if parseSizeBytes(mp.Size) <= 0 {
-			errs = append(errs, fmt.Sprintf("%s.size %q must be a size like 32G", where, mp.Size))
+			errs = append(errs, where+".size must be a size like 32G")
 		}
 		if !strings.HasPrefix(mp.Path, "/") {
-			errs = append(errs, fmt.Sprintf("%s.path %q must be an absolute path inside the container", where, mp.Path))
+			errs = append(errs, where+".path must be an absolute path inside the container, like /data")
 		}
 	}
 	return errs
@@ -168,7 +167,7 @@ func networkErrors(spec *Spec) []string {
 		where := fmt.Sprintf("spec.networks[%d]", i)
 		switch {
 		case !rxNetKey.MatchString(n.Name):
-			errs = append(errs, fmt.Sprintf("%s.name %q must be an interface slot like net0", where, n.Name))
+			errs = append(errs, where+".name must be an interface slot like net0")
 		case seen[n.Name]:
 			errs = append(errs, fmt.Sprintf("%s.name %q is declared more than once", where, n.Name))
 		}
@@ -177,17 +176,17 @@ func networkErrors(spec *Spec) []string {
 			errs = append(errs, where+".bridge is required")
 		}
 		if !validIP(n.IP) {
-			errs = append(errs, fmt.Sprintf("%s.ip %q must be dhcp, manual, or a CIDR like 10.0.0.5/24", where, n.IP))
+			errs = append(errs, where+".ip must be dhcp, manual, or a CIDR like 10.0.0.5/24")
 		}
 		if n.GW != "" && net.ParseIP(n.GW) == nil {
-			errs = append(errs, fmt.Sprintf("%s.gw %q must be an IP address", where, n.GW))
+			errs = append(errs, where+".gw must be an IP address like 10.0.0.1")
 		}
 		if n.Tag != nil && (*n.Tag < 0 || *n.Tag > maxVLANTag) {
-			errs = append(errs, fmt.Sprintf("%s.tag %d must be 1-%d, or 0 for no tag", where, *n.Tag, maxVLANTag))
+			errs = append(errs, fmt.Sprintf("%s.tag must be 1-%d, or 0 for no tag", where, maxVLANTag))
 		}
 		if n.HWAddr != "" {
 			if _, err := net.ParseMAC(n.HWAddr); err != nil {
-				errs = append(errs, fmt.Sprintf("%s.hwaddr %q must be a MAC address like BC:24:11:00:00:01", where, n.HWAddr))
+				errs = append(errs, where+".hwaddr must be a MAC address like BC:24:11:00:00:01")
 			}
 		}
 	}

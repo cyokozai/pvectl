@@ -41,27 +41,20 @@ func Decode(r io.Reader, source string) ([]*Unstructured, error) {
 	var objs []*Unstructured
 	for i := 0; ; i++ {
 		var doc yaml.Node
-		var obj *Unstructured
 		err := nodes.Decode(&doc)
-		if err == nil {
-			err = refuseNullKeys(&doc)
-		}
-		if err == nil {
-			err = dec.Decode(&obj)
-		}
 		if errors.Is(err, io.EOF) {
 			break
 		}
-		if typeErr, ok := errors.AsType[*yaml.TypeError](err); ok {
-			for j, problem := range typeErr.Errors {
-				if line, unknown, ok := config.UnknownField(problem); ok {
-					typeErr.Errors[j] = line + unknown
-				}
-			}
-			return nil, fmt.Errorf("%s: failed to decode document %d: %w", source, i, err)
+		if err != nil {
+			return nil, fmt.Errorf("%s: failed to parse document %d: %w", source, i, config.WithoutValuesOf(data, err))
+		}
+		var obj *Unstructured
+		err = refuseNullKeys(&doc)
+		if err == nil {
+			err = describe(dec.Decode(&obj), &doc, obj, "")
 		}
 		if err != nil {
-			return nil, fmt.Errorf("%s: failed to parse document %d: %w", source, i, err)
+			return nil, fmt.Errorf("%s: failed to decode document %d: %w", source, i, err)
 		}
 		if obj == nil {
 			continue // empty, comments only, or null
@@ -82,6 +75,19 @@ func Decode(r io.Reader, source string) ([]*Unstructured, error) {
 		}
 	}
 	return objs, nil
+}
+
+// describe turns the error of decoding n into a value like into, if there is
+// one, into a *yaml.TypeError that quotes no value. See misfits for path.
+func describe(err error, n *yaml.Node, into any, path string) error {
+	if err == nil {
+		return nil
+	}
+	problems := misfits(n, into, path)
+	if len(problems) == 0 {
+		problems = []string{"a value does not fit its field, or a YAML alias expands too far"}
+	}
+	return &yaml.TypeError{Errors: problems}
 }
 
 // refuseNullKeys returns a *yaml.TypeError, as the strict decoder does for

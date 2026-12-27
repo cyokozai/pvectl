@@ -36,9 +36,9 @@ func TestDeleteManifestRefusesWhatApplyRefuses(t *testing.T) {
 			{"nested key written twice", valid + "  networks:\n    - name: net0\n      bridge: vmbr0\n      bridge: vmbr1\n", "a key is written twice"},
 			{"missing required field", strings.Replace(valid, "targetNode: pve1", "startOnBoot: true", 1), "spec.targetNode is required"},
 			{"empty spec", valid[:strings.Index(valid, "spec:")] + "spec:\n", "the spec is empty"},
-			{"wrong type", valid + "  startOnBoot: sometimes\n", "a value has the wrong type"},
-			{"vmid out of range", creatableDoc(g, "web", "99"), "spec.vmid must be >= 100, got 99"},
-			{"vmid 0 is not the same as none", creatableDoc(g, "web", "0"), "spec.vmid must be >= 100, got 0"},
+			{"wrong type", valid + "  startOnBoot: sometimes\n", "spec.startOnBoot must be true or false"},
+			{"vmid out of range", creatableDoc(g, "web", "99"), "spec.vmid must be >= 100"},
+			{"vmid 0 is not the same as none", creatableDoc(g, "web", "0"), "spec.vmid must be >= 100"},
 			{"replaced field", valid + "  " + secretBlocks[g.arg] + ":\n    password: x\n", `unknown field "password"`},
 		} {
 			for _, second := range []bool{false, true} {
