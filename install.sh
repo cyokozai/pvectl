@@ -4,6 +4,10 @@
 #
 #   curl -fsSL https://github.com/cyokozai/pvectl/releases/latest/download/install.sh | sh
 #   curl -fsSL https://github.com/cyokozai/pvectl/releases/latest/download/install.sh | sh -s -- --help
+
+# One brace group around everything: sh must read the closing brace before it
+# runs any of this, so a truncated download does nothing.
+{
 set -eu
 
 releases=https://github.com/cyokozai/pvectl/releases
@@ -172,5 +176,5 @@ main() {
 	fi
 }
 
-# The braces make a truncated download a syntax error instead of a partial run.
-{ main "$@"; }
+main "$@"
+}
