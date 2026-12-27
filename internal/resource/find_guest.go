@@ -310,10 +310,11 @@ func FindGuest(ctx context.Context, c api.Client, kind GuestKind, arg GuestArg) 
 }
 
 // RefreshGuest looks a resolved guest up again by its vmid, for a command
-// that has worked on other guests since. It returns the guest where it is
-// now, and an error if the vmid no longer belongs to the same name and
-// kind. The name is read from the config: the cluster list can go on
-// showing the name of a deleted guest whose vmid was reused.
+// that has looked up or worked on other guests since. It returns the
+// guest where it is now, and an error if the vmid no longer belongs to
+// the same name and kind. The name is read from the config: the cluster
+// list can go on showing the name of a deleted guest whose vmid was
+// reused.
 func RefreshGuest(ctx context.Context, c api.Client, kind GuestKind, g *Guest) (*Guest, error) {
 	listed, err := c.ListGuests(ctx)
 	if err != nil {
