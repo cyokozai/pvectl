@@ -79,7 +79,9 @@ way. `get -o yaml` writes `tag` only when the live NIC has one.
 
 ## How apply works
 
-`apply` resolves the VM by `spec.vmid` (if pinned) or `metadata.name`, then:
+`apply` resolves the VM by `spec.vmid` (if pinned) or `metadata.name`. A
+`spec.vmid` line with no value, as an empty template variable leaves it, is an
+error in `apply` and `diff`. Then:
 
 - **not found** → create — directly, or via `spec.clone` followed by a
   post-clone configuration pass so your declared resources, networks,
