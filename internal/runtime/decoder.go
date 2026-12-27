@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -24,15 +25,30 @@ var manifestExtensions = map[string]bool{".yaml": true, ".yml": true, ".json": t
 // one Unstructured per non-empty document. source labels error messages
 // and is suffixed with "[i]" when the stream holds multiple documents.
 // Unknown keys are errors here as in the spec: a vmid written outside the
-// spec would be ignored, and the name alone could mean another guest.
+// spec would be ignored, and the name alone could mean another guest. So
+// is a key that is null, at any depth: yaml.v3 skips its line in silence.
 func Decode(r io.Reader, source string) ([]*Unstructured, error) {
-	dec := yaml.NewDecoder(r)
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return nil, fmt.Errorf("%s: failed to read: %w", source, err)
+	}
+	// Decoding a yaml.Node cannot refuse unknown fields, so the documents
+	// are read twice, in step.
+	nodes := yaml.NewDecoder(bytes.NewReader(data))
+	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
 
 	var objs []*Unstructured
 	for i := 0; ; i++ {
+		var doc yaml.Node
 		var obj *Unstructured
-		err := dec.Decode(&obj)
+		err := nodes.Decode(&doc)
+		if err == nil {
+			err = refuseNullKeys(&doc)
+		}
+		if err == nil {
+			err = dec.Decode(&obj)
+		}
 		if errors.Is(err, io.EOF) {
 			break
 		}
@@ -66,6 +82,26 @@ func Decode(r io.Reader, source string) ([]*Unstructured, error) {
 		}
 	}
 	return objs, nil
+}
+
+// refuseNullKeys returns a *yaml.TypeError, as the strict decoder does for
+// an unknown field, with every mapping key below n that is null.
+func refuseNullKeys(n *yaml.Node) error {
+	var problems []string
+	var walk func(*yaml.Node)
+	walk = func(n *yaml.Node) {
+		for i, child := range n.Content {
+			if n.Kind == yaml.MappingNode && i%2 == 0 && child.ShortTag() == "!!null" {
+				problems = append(problems, fmt.Sprintf("line %d: a key is null (empty, ~ or null), so its value would be ignored", child.Line))
+			}
+			walk(child)
+		}
+	}
+	walk(n)
+	if len(problems) > 0 {
+		return &yaml.TypeError{Errors: problems}
+	}
+	return nil
 }
 
 // DecodeFiles decodes manifests from the given paths in order.

@@ -127,7 +127,8 @@ func TestManifestWithANullKey(t *testing.T) {
 							t.Errorf("error = %v\nwant    %s", err, want)
 						}
 					}
-					if strings.Contains(err.Error(), "904") {
+					// The temporary path can have these digits in it.
+					if strings.Contains(strings.ReplaceAll(err.Error(), path, ""), "904") {
 						t.Errorf("error = %v, want one that does not quote the value", err)
 					}
 					if got := e.server.Requests(); len(got) > 0 {

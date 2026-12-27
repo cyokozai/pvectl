@@ -122,15 +122,15 @@ func TestDecodeNullKeys(t *testing.T) {
 		doc  string
 		want string // "" if the document is fine
 	}{
-		"tilde":          {vmManifest + "~: 904\n", "line 13: a key is null"},
-		"tagged":         {vmManifest + "!!null '': 904\n", "line 13: a key is null"},
-		"alias to null":  {vmManifest + "  a: &none\n  *none : 904\n", "line 14: a key is null"},
-		"flow mapping":   {vmManifest + "  a: [{b: {null: 904}}]\n", "line 13: a key is null"},
-		"nothing":        {vmManifest + "  a: {: 904}\n", "line 13: a key is null"},
-		"under a merge":  {vmManifest + "  <<: {~: 904}\n", "line 13: a key is null"},
+		"tilde":          {vmManifest + "~: 904\n", "line 12: a key is null"},
+		"tagged":         {vmManifest + "!!null '': 904\n", "line 12: a key is null"},
+		"alias to null":  {vmManifest + "  a: &none\n  *none : 904\n", "line 13: a key is null"},
+		"flow mapping":   {vmManifest + "  a: [{b: {null: 904}}]\n", "line 12: a key is null"},
+		"nothing":        {vmManifest + "  ?\n  : 904\n", "line 12: a key is null"},
+		"under a merge":  {vmManifest + "  <<: {~: 904}\n", "line 12: a key is null"},
 		"label":          {strings.Replace(vmManifest, "app: web", "~: web", 1), "line 7: a key is null"},
-		"status":         {vmManifest + "status:\n  ~: 904\n", "line 14: a key is null"},
-		"two of them":    {"~: 1\n" + vmManifest + "~: 904\n", "line 14: a key is null"},
+		"status":         {vmManifest + "status:\n  ~: 904\n", "line 13: a key is null"},
+		"two of them":    {"~: 1\n" + vmManifest + "~: 904\n", "line 13: a key is null"},
 		"quoted null":    {strings.Replace(vmManifest, "app: web", "'null': web", 1), ""},
 		"null value":     {vmManifest + "  a: ~\n", ""},
 		"merge":          {vmManifest + "  a: &a {b: 1}\n  c:\n    <<: *a\n", ""},
