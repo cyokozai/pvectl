@@ -220,7 +220,7 @@ func merge(cfg *Config, old []byte) ([]byte, error) {
 func parse(data []byte) (*Config, error) {
 	var cfg Config
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
-		return nil, WithoutValues(err)
+		return nil, WithoutValuesOf(data, err)
 	}
 	return &cfg, nil
 }
@@ -228,7 +228,7 @@ func parse(data []byte) (*Config, error) {
 // WithoutValues describes a yaml.v3 error by its kind and line. Of the
 // library's messages only syntax errors ("yaml: line N: ...") are passed
 // on, as they are fixed texts; the others may quote a value, a key or an
-// anchor name. For an unknown field see UnknownField.
+// anchor name.
 func WithoutValues(err error) error {
 	var typeErr *yaml.TypeError
 	if errors.As(err, &typeErr) {
@@ -241,8 +241,6 @@ func WithoutValues(err error) error {
 			}
 			if strings.HasPrefix(detail, "mapping key ") {
 				problem = "a key is written twice"
-			} else if _, unknown, ok := UnknownField(e); ok {
-				problem = unknown
 			}
 			var line int
 			if _, scanErr := fmt.Sscanf(e, "line %d:", &line); scanErr == nil {
@@ -262,24 +260,30 @@ func WithoutValues(err error) error {
 	return errors.New("the file is not valid YAML, or a value does not fit its YAML tag (!!...)")
 }
 
-var (
-	rxUnknownField = regexp.MustCompile(`(?s)^(line \d+: )?field (.*) not found in type `)
-	rxFieldName    = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
-)
+var rxUnknownAnchor = regexp.MustCompile(`^yaml: unknown anchor '(.+)' referenced$`)
 
-// UnknownField describes the message of a strict yaml.v3 decoder about an
-// unknown field, apart from its "line N: ", if it has one. ok is false for
-// any other message. The name is given only if it looks like one: in
-// {passwordFrom:x}, written without a space, the key holds the value.
-func UnknownField(message string) (line, problem string, ok bool) {
-	m := rxUnknownField.FindStringSubmatch(message)
+// WithoutValuesOf is WithoutValues for an error about data. It also finds
+// the line of an alias that has no anchor, which yaml.v3 does not give.
+func WithoutValuesOf(data []byte, err error) error {
+	safe := WithoutValues(err)
+	m := rxUnknownAnchor.FindStringSubmatch(err.Error())
 	if m == nil {
-		return "", "", false
+		return safe
 	}
-	if !rxFieldName.MatchString(m[2]) {
-		return m[1], "unknown field (its name is not shown, as it may hold a value; is a space missing after a colon?)", true
+	line := 0
+	for i, text := range strings.Split(string(data), "\n") {
+		if !strings.Contains(text, "*"+m[1]) {
+			continue
+		}
+		if line != 0 {
+			return safe // on several lines, and only one is the alias
+		}
+		line = i + 1
 	}
-	return m[1], fmt.Sprintf("unknown field %q", m[2]), true
+	if line == 0 {
+		return safe
+	}
+	return fmt.Errorf("line %d: %w", line, safe)
 }
 
 // difference names the first place where got does not say what want

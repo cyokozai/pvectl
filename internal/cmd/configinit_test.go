@@ -451,7 +451,7 @@ func TestConfigInitExistingFileChecks(t *testing.T) {
 		broken := strings.Replace(testConfig, "node: dev\n", "node: missing\n", 1)
 		e.writeExisting(t, broken)
 		err := e.run(t, lines("https://pve1.example.com:8006", initTestToken, "", "lab", "n"), true)
-		if err == nil || !strings.Contains(err.Error(), "missing") {
+		if err == nil || !strings.Contains(err.Error(), `context "development": node not found`) {
 			t.Fatalf("err = %v", err)
 		}
 		if strings.Contains(e.screen(), "server URL") {

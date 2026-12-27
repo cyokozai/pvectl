@@ -207,24 +207,17 @@ func walkValues(n *yaml.Node, path string, visit func(*yaml.Node, string)) {
 var rxLine = regexp.MustCompile(`line (\d+)`)
 
 // checkRefusal looks for a mark in the output of a refused command, and
-// for what tells the user where the mistake is: the path of the field, or
-// its line.
+// for a line that is not the one of the mistake.
 func checkRefusal(output string, m mutation, lineOffset int) (problems []string) {
 	for _, mark := range marks {
 		if strings.Contains(output, mark) {
 			problems = append(problems, "quotes the value")
 		}
 	}
-	atLine := false
 	for _, match := range rxLine.FindAllStringSubmatch(output, -1) {
-		if line, _ := strconv.Atoi(match[1]); line == m.line+lineOffset {
-			atLine = true
-		} else {
+		if line, _ := strconv.Atoi(match[1]); line != m.line+lineOffset {
 			problems = append(problems, fmt.Sprintf("says line %s, want line %d", match[1], m.line+lineOffset))
 		}
-	}
-	if !atLine && (m.path == "" || !strings.Contains(output, m.path)) {
-		problems = append(problems, "does not say where")
 	}
 	return problems
 }
@@ -241,7 +234,8 @@ func reportOnce(t *testing.T) func(problem, form, output string) {
 }
 
 // No check of a manifest quotes what the user wrote: it can be a secret in
-// the wrong field. Every value of a manifest is replaced in turn, so that a
+// the wrong field. It says where the mistake is, by the path of the field or
+// by its line. Every value of a manifest is replaced in turn, so that a
 // new check is covered without a test of its own.
 func TestManifestErrorsQuoteNoValue(t *testing.T) {
 	for _, g := range guestTypes {
@@ -273,7 +267,11 @@ func TestManifestErrorsQuoteNoValue(t *testing.T) {
 						if strings.HasSuffix(output, "not found") || err.Error() == "" {
 							continue // accepted by this verb; db is not in the cluster
 						}
-						for _, problem := range checkRefusal(output, m, offset) {
+						problems := checkRefusal(output, m, offset)
+						if !rxLine.MatchString(output) && (m.path == "" || !strings.Contains(output, m.path)) {
+							problems = append(problems, "does not say where")
+						}
+						for _, problem := range problems {
 							report(verb+": "+m.path+": "+problem, m.form, output)
 						}
 					}

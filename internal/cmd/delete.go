@@ -3,8 +3,6 @@ package cmd
 import (
 	"errors"
 	"fmt"
-	"io"
-	"strings"
 
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
@@ -95,7 +93,7 @@ func deleteTarget(f *cliopt.Factory, reg *resource.Registry, obj *runtime.Unstru
 	}
 	vmid, err := declaredVMID(obj)
 	if err == nil {
-		err = validateManifest(deleter, obj)
+		err = deleter.ValidateManifest(obj)
 	}
 	if err != nil {
 		return guestTarget{}, withoutManifestHint(f, deleter.GuestKind().Arg, err)
@@ -129,31 +127,6 @@ func declaredVMID(obj *runtime.Unstructured) (*int, error) {
 func withoutManifestHint(f *cliopt.Factory, typeArg string, err error) error {
 	return fmt.Errorf("%w\n  hint: a guest can be deleted without its manifest, by its vmid: %s",
 		err, resource.CommandLine(globalArgs(f), []string{"delete", typeArg, "VMID"}))
-}
-
-// validateManifest is the kind's own check, with an error that quotes no
-// value of a spec that does not decode.
-func validateManifest(v resource.ManifestValidator, obj *runtime.Unstructured) error {
-	err := v.ValidateManifest(obj)
-	invalid, ok := errors.AsType[*runtime.InvalidSpecError](err)
-	if !ok {
-		return err
-	}
-	problem := invalid.Err
-	if errors.Is(problem, io.EOF) {
-		return fmt.Errorf("%s: invalid spec for %s: the spec is empty", invalid.Source, invalid.Kind)
-	}
-	if typeErr, ok := errors.AsType[*yaml.TypeError](problem); ok {
-		// The lines are not those of the file.
-		unnumbered := &yaml.TypeError{}
-		for _, e := range typeErr.Errors {
-			_, detail, _ := strings.Cut(e, ": ")
-			unnumbered.Errors = append(unnumbered.Errors, detail)
-		}
-		problem = unnumbered
-	}
-	return fmt.Errorf("%s: invalid spec for %s: %w (for details, run apply --dry-run=client on it)",
-		invalid.Source, invalid.Kind, config.WithoutValues(problem))
 }
 
 // asDeleter narrows a handler to the optional delete capability.

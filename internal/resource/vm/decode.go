@@ -16,6 +16,10 @@ var renamedFields = map[string]string{
 		"or `passwordFrom: file:/run/secrets/vmpw`",
 }
 
+// emptySpecNeeds is the least a spec has to say.
+const emptySpecNeeds = "a VirtualMachine needs at least spec.targetNode, " +
+	"and to be created also spec.resources.cpu.cores and spec.resources.memory, or spec.clone"
+
 // ValidateManifest implements resource.ManifestValidator.
 func (h *Handler) ValidateManifest(obj *runtime.Unstructured) error {
 	_, err := readSpec(obj, validateSpec)
@@ -24,6 +28,9 @@ func (h *Handler) ValidateManifest(obj *runtime.Unstructured) error {
 
 // readSpec decodes a manifest's spec and checks it with validate.
 func readSpec(obj *runtime.Unstructured, validate func(string, *Spec) error) (*Spec, error) {
+	if obj.SpecIsEmpty() {
+		return nil, fmt.Errorf("%s: the spec is empty; %s", obj.Source, emptySpecNeeds)
+	}
 	spec, err := decodeSpec(obj)
 	if err != nil {
 		return nil, err
@@ -43,7 +50,7 @@ func decodeSpec(obj *runtime.Unstructured) (*Spec, error) {
 		return spec, nil
 	}
 	for field, hint := range renamedFields {
-		if strings.Contains(err.Error(), fmt.Sprintf("field %s not found", field)) {
+		if strings.Contains(err.Error(), fmt.Sprintf("unknown field %q", field)) {
 			return nil, fmt.Errorf("%w\n  hint: %s", err, hint)
 		}
 	}

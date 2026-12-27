@@ -124,9 +124,9 @@ func TestConfigErrorsSayWhereAndWhat(t *testing.T) {
 			`node "a": invalid server URL (expected one like https://pve.example.com:8006)`},
 		{`server: "https:`, `server: "hunter2:`,
 			`node "a": server URL scheme must be http or https (expected a URL like https://pve.example.com:8006)`},
-		{"{user: a,", "{user: a@pam!x=hunter2,", `context "a": its user is not one of the users (defined: "a", "b")`},
-		{"{user: a, node: a}", "{user: a, node: hunter2}", `context "a": its node is not one of the nodes (defined: "a")`},
-		{"current-context: a", "current-context: hunter2", `current-context is not one of the contexts (defined: "a")`},
+		{"{user: a,", "{user: a@pam!x=hunter2,", `context "a": user not found (defined: "a", "b")`},
+		{"{user: a, node: a}", "{user: a, node: hunter2}", `context "a": node not found (defined: "a")`},
+		{"current-context: a", "current-context: hunter2", `current-context: context not found (defined: "a")`},
 	} {
 		t.Run(tc.want, func(t *testing.T) {
 			if !strings.Contains(fullConfig, tc.old) {
