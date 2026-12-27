@@ -23,9 +23,11 @@ func newDeleteCmd(f *cliopt.Factory, reg *resource.Registry) *cobra.Command {
 		Long: "Delete resources by name, vmid, or manifest.\n\n" + vmidOnlyHelp + `
 
 With -f, metadata.name is always a name. If the manifest has a spec.vmid,
-only the guest that has both is deleted. A manifest with an unknown field
-or an invalid value is refused, as apply does. Nothing is deleted unless
-every manifest and every argument matches one guest.`,
+only the guest that has both is deleted. A manifest with an unknown field,
+an invalid value, or a spec.vmid with no value is refused. What only a
+create needs may be missing: cores and memory of a VM, osTemplate of a
+container. Nothing is deleted unless every manifest and every argument
+matches one guest.`,
 		Example: `  pvectl delete vm web-server
   pvectl delete vm 120
   pvectl delete -f vm.yaml`,
@@ -36,11 +38,14 @@ every manifest and every argument matches one guest.`,
 				return errors.New("use either -f or TYPE NAME|VMID, not both")
 			case len(filenames) > 0:
 				objs, err := decodeManifests(filenames)
+				if _, misshapen := errors.AsType[*yaml.TypeError](err); misshapen {
+					return withoutManifestHint(f, "TYPE", err)
+				}
 				if err != nil {
 					return err
 				}
 				for _, obj := range objs {
-					target, err := deleteTarget(reg, obj)
+					target, err := deleteTarget(f, reg, obj)
 					if err != nil {
 						return err
 					}
@@ -73,9 +78,10 @@ every manifest and every argument matches one guest.`,
 }
 
 // deleteTarget reads which guest a manifest names. The whole spec is
-// checked as apply does, although a delete uses only vmid: with a
-// misspelled spec.vmid, the name alone could pick another guest.
-func deleteTarget(reg *resource.Registry, obj *runtime.Unstructured) (guestTarget, error) {
+// checked as in an apply to a guest that exists, although a delete uses
+// only vmid: with a misspelled spec.vmid, the name alone could pick
+// another guest.
+func deleteTarget(f *cliopt.Factory, reg *resource.Registry, obj *runtime.Unstructured) (guestTarget, error) {
 	h, err := reg.ForObject(obj)
 	if err != nil {
 		return guestTarget{}, err
@@ -87,16 +93,42 @@ func deleteTarget(reg *resource.Registry, obj *runtime.Unstructured) (guestTarge
 	if obj.Metadata.Name == "" {
 		return guestTarget{}, fmt.Errorf("%s: metadata.name is required", obj.Source)
 	}
+	vmid, err := declaredVMID(obj)
+	if err == nil {
+		err = validateManifest(deleter, obj)
+	}
+	if err != nil {
+		return guestTarget{}, withoutManifestHint(f, deleter.GuestKind().Arg, err)
+	}
+	return guestTarget{h: deleter, arg: resource.GuestDeclared(obj.Metadata.Name, vmid), act: deleter.Delete}, nil
+}
+
+// declaredVMID is the manifest's spec.vmid, nil if it has none. A
+// spec.vmid with no value is an error: whoever wrote the line, or the
+// template that filled it, meant one guest.
+func declaredVMID(obj *runtime.Unstructured) (*int, error) {
 	var spec struct {
-		VMID *int `yaml:"vmid"`
+		VMID yaml.Node `yaml:"vmid"`
 	}
-	if err := obj.Spec.Decode(&spec); err != nil {
-		return guestTarget{}, fmt.Errorf("%s: spec.vmid cannot be read: %w", obj.Source, config.WithoutValues(err))
+	var vmid *int
+	err := obj.Spec.Decode(&spec)
+	if err == nil {
+		err = spec.VMID.Decode(&vmid)
 	}
-	if err := validateManifest(deleter, obj); err != nil {
-		return guestTarget{}, err
+	if err != nil {
+		return nil, fmt.Errorf("%s: spec.vmid cannot be read: %w", obj.Source, config.WithoutValues(err))
 	}
-	return guestTarget{h: deleter, arg: resource.GuestDeclared(obj.Metadata.Name, spec.VMID), act: deleter.Delete}, nil
+	if vmid == nil && !spec.VMID.IsZero() {
+		return nil, fmt.Errorf("%s: spec.vmid has no value; fill it in, or remove the line to delete by metadata.name alone", obj.Source)
+	}
+	return vmid, nil
+}
+
+// withoutManifestHint adds to a refused manifest how to delete its guest
+// all the same.
+func withoutManifestHint(f *cliopt.Factory, typeArg string, err error) error {
+	return fmt.Errorf("%w\n  hint: a guest can be deleted without its manifest, by its vmid: %s",
+		err, resource.CommandLine(globalArgs(f), []string{"delete", typeArg, "VMID"}))
 }
 
 // validateManifest is the kind's own check, with an error that quotes no

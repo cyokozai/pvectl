@@ -33,6 +33,7 @@ func TestDeleteManifestRefusesWhatApplyRefuses(t *testing.T) {
 		for _, tc := range []struct{ name, doc, want string }{
 			{"misspelled vmid", valid + "  vmdi: 904\n", `unknown field "vmdi"`},
 			{"unknown nested field", valid + "  networks:\n    - name: net0\n      bridge: vmbr0\n      vlan: 5\n", `unknown field "vlan"`},
+			{"nested key written twice", valid + "  networks:\n    - name: net0\n      bridge: vmbr0\n      bridge: vmbr1\n", "a key is written twice"},
 			{"missing required field", strings.Replace(valid, "targetNode: pve1", "startOnBoot: true", 1), "spec.targetNode is required"},
 			{"empty spec", valid[:strings.Index(valid, "spec:")] + "spec:\n", "the spec is empty"},
 			{"wrong type", valid + "  startOnBoot: sometimes\n", "a value has the wrong type"},

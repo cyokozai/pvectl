@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -227,8 +228,7 @@ func parse(data []byte) (*Config, error) {
 // WithoutValues describes a yaml.v3 error by its kind and line. Of the
 // library's messages only syntax errors ("yaml: line N: ...") are passed
 // on, as they are fixed texts; the others may quote a value, a key or an
-// anchor name. The name of an unknown field, which only a strict decoder
-// reports, is kept: without it a misspelling cannot be found.
+// anchor name. For an unknown field see UnknownField.
 func WithoutValues(err error) error {
 	var typeErr *yaml.TypeError
 	if errors.As(err, &typeErr) {
@@ -241,9 +241,8 @@ func WithoutValues(err error) error {
 			}
 			if strings.HasPrefix(detail, "mapping key ") {
 				problem = "a key is written twice"
-			} else if field, ok := strings.CutPrefix(detail, "field "); ok {
-				field, _, _ = strings.Cut(field, " not found in type ")
-				problem = fmt.Sprintf("unknown field %q", field)
+			} else if _, unknown, ok := UnknownField(e); ok {
+				problem = unknown
 			}
 			var line int
 			if _, scanErr := fmt.Sscanf(e, "line %d:", &line); scanErr == nil {
@@ -261,6 +260,26 @@ func WithoutValues(err error) error {
 			"if it is plain text, put it in quotes")
 	}
 	return errors.New("the file is not valid YAML, or a value does not fit its YAML tag (!!...)")
+}
+
+var (
+	rxUnknownField = regexp.MustCompile(`(?s)^(line \d+: )?field (.*) not found in type `)
+	rxFieldName    = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+)
+
+// UnknownField describes the message of a strict yaml.v3 decoder about an
+// unknown field, apart from its "line N: ", if it has one. ok is false for
+// any other message. The name is given only if it looks like one: in
+// {passwordFrom:x}, written without a space, the key holds the value.
+func UnknownField(message string) (line, problem string, ok bool) {
+	m := rxUnknownField.FindStringSubmatch(message)
+	if m == nil {
+		return "", "", false
+	}
+	if !rxFieldName.MatchString(m[2]) {
+		return m[1], "unknown field (its name is not shown, as it may hold a value; is a space missing after a colon?)", true
+	}
+	return m[1], fmt.Sprintf("unknown field %q", m[2]), true
 }
 
 // difference names the first place where got does not say what want

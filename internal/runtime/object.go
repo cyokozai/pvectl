@@ -96,6 +96,9 @@ type Unstructured struct {
 	TypeMeta `yaml:",inline"`
 	Metadata ObjectMeta `yaml:"metadata"`
 	Spec     yaml.Node  `yaml:"spec"`
+	// Status is what "get -o yaml" adds. It is accepted, so that its
+	// output is a manifest, and never read.
+	Status yaml.Node `yaml:"status"`
 	// Source labels where the document came from (e.g. "vm.yaml[2]",
 	// "stdin") for error messages. Not part of the manifest.
 	Source string `yaml:"-"`

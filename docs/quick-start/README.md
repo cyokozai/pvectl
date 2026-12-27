@@ -246,10 +246,12 @@ belongs to a guest of another name or kind.
 In a manifest, `metadata.name` is always a name; pin a vmid there with
 `spec.vmid`. `delete -f` then deletes only the guest that has both, and stops
 with an error if the guest of that name has another vmid. It refuses a manifest
-with an unknown field (`spec.vmdi`) or an invalid value, as `apply` does, and
-then deletes nothing. The targets of `passwordFrom` and `sshKeysFrom` need not
-exist. A guest whose manifest is refused can still be deleted by vmid
-(`pvectl delete vm 120`).
+with an unknown field (`spec.vmdi`, or a `vmid` outside `spec`), an invalid
+value, or a `spec.vmid` with no value, and then deletes nothing. It checks only
+what the manifest itself says. The targets of `passwordFrom` and `sshKeysFrom`
+need not exist, and what only a create needs may be missing: `cores` and
+`memory` of a VM, `osTemplate` of a container. A guest whose manifest is refused
+can still be deleted by vmid (`pvectl delete vm 120`).
 
 Global flags, accepted by every verb:
 

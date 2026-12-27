@@ -28,7 +28,8 @@ spec:
 [examples/vm-full.yaml](../../examples/vm-full.yaml) に `spec` の全フィールドが
 注釈付きで並んでいる。ほかの [examples](../../examples/) は典型的な形（直接作成、
 クローン、マルチドキュメント）を示す。`pvectl get vm NAME -o yaml` は同じ形を出力し、
-その出力を apply すると `unchanged` を報告する。
+その出力を apply すると `unchanged` を報告する。出力に付く `status` は無視される。
+それ以外の知らないキーは、`spec` の中だけでなく、最上位でも `metadata` でもエラーになる。
 
 ## ほかのすべてを説明する規則
 

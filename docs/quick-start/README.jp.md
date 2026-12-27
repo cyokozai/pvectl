@@ -235,9 +235,11 @@ Error: virtualmachine "902": not found (no VirtualMachine has vmid 902; vmid 904
 引き直し、その vmid が別の名前か別の種類のゲストに変わっていれば、そこで止まる。
 マニフェストの `metadata.name` は常に名前である。vmid を固定するには `spec.vmid` を使う。
 `spec.vmid` があるとき、`delete -f` は名前と vmid の両方が合うゲストだけを削除し、
-その名前のゲストの vmid が違えばエラーで止まる。`spec.vmdi` のような知らないフィールドや
-不正な値があるマニフェストは、`apply` と同じように拒否し、何も削除しない。`passwordFrom` の
-参照先や `sshKeysFrom` のファイルは、手元に無くても削除できる。マニフェストが拒否されるときは、
+その名前のゲストの vmid が違えばエラーで止まる。知らないフィールド（`spec.vmdi` や、
+`spec` の外に書いた `vmid`）、不正な値、値の無い `spec.vmid` があるマニフェストは拒否し、
+何も削除しない。確かめるのはマニフェストに書いてあることだけである。`passwordFrom` の参照先や
+`sshKeysFrom` のファイルは手元に無くてもよく、作成時だけ必要な項目（VM の `cores` と `memory`、
+コンテナの `osTemplate`）も無くてよい。マニフェストが拒否されるときは、
 `pvectl delete vm 120` のように vmid で削除できる。
 
 すべての動詞が受け付けるグローバルフラグ:

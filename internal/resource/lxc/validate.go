@@ -88,7 +88,8 @@ func validateForCreate(name string, spec *Spec) error {
 }
 
 // osTemplateErrors checks the two exclusive osTemplate forms (ADR-010 §4).
-// It does not quote the URL, which can hold a password.
+// It does not quote either: a URL, also one written as the volid, can hold
+// a password.
 func osTemplateErrors(t OSTemplate) []string {
 	var errs []string
 	switch {
@@ -98,7 +99,7 @@ func osTemplateErrors(t OSTemplate) []string {
 		return []string{"spec.osTemplate.volid and spec.osTemplate.url are exclusive; write one or the other"}
 	case t.VolID != "":
 		if !rxTemplateVolID.MatchString(t.VolID) {
-			errs = append(errs, fmt.Sprintf("spec.osTemplate.volid %q must look like storage:vztmpl/file", t.VolID))
+			errs = append(errs, "spec.osTemplate.volid must look like storage:vztmpl/file")
 		}
 		// Declared but unused fields would be silently ignored.
 		if t.SHA256 != "" {
