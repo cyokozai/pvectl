@@ -28,7 +28,9 @@ spec:
 [examples/vm-full.yaml](../../examples/vm-full.yaml) lists every `spec` field
 with comments; the other [examples](../../examples/) show the typical shapes
 (direct create, clone, multi-document). `pvectl get vm NAME -o yaml` emits the
-same shape, and applying its output reports `unchanged`.
+same shape, and applying its output reports `unchanged`. The `status` it adds is
+ignored. Any other key that pvectl does not know is an error, at the top level
+and in `metadata` as in `spec`.
 
 ## The rule that explains everything else
 

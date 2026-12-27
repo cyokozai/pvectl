@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
+	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 )
@@ -37,12 +40,26 @@ var knownKeys = keySet{
 // A sequence takes the key set of its items.
 type keySet map[string]keySet
 
-// render serializes cfg into the file whose content is old. It fails
-// rather than return a document that does not read back as cfg.
+// errDocumentEnd is returned when a save could lose text that follows
+// the first document.
+var errDocumentEnd = errors.New("it is not clear where its first YAML document ends, so the text after it could be lost; " +
+	"move everything after the pvectl settings to another file and try again")
+
+// render serializes cfg into the file whose content is old. Documents
+// after the first keep their exact bytes. It fails rather than return a
+// file that does not read back as cfg or whose later documents differ.
 func render(cfg *Config, old []byte) ([]byte, error) {
-	data, err := merge(cfg, old)
+	first, rest, err := splitFirst(old)
 	if err != nil {
 		return nil, err
+	}
+	data, err := merge(cfg, first)
+	if err != nil {
+		return nil, err
+	}
+	data = append(data, rest...)
+	if _, savedRest, err := splitFirst(data); err != nil || !bytes.Equal(savedRest, rest) {
+		return nil, errDocumentEnd
 	}
 	saved, err := parse(data)
 	if err != nil {
@@ -54,6 +71,92 @@ func render(cfg *Config, old []byte) ([]byte, error) {
 			"write its values out by hand and try again", where)
 	}
 	return data, nil
+}
+
+// splitFirst cuts data where its first document ends: rest starts at the
+// --- line of the second document, or at the ... line before it. A file
+// whose first document holds no settings is not cut; merge handles it.
+//
+// yaml.v3 does not tell where a document ends, so the cut is found by
+// its marker rule and then checked with its decoder: first must hold
+// one document, the same one as data, and nothing else.
+func splitFirst(data []byte) (first, rest []byte, err error) {
+	whole, _, err := decodeFirst(data)
+	if err != nil || len(whole.Content) == 0 || whole.Content[0].Kind != yaml.MappingNode {
+		return data, nil, nil
+	}
+	cut := firstDocumentEnd(data)
+	first, rest = data[:cut:cut], data[cut:]
+	doc, alone, err := decodeFirst(first)
+	if err != nil || !alone || outline(doc) != outline(whole) {
+		return nil, nil, errDocumentEnd
+	}
+	return first, rest, nil
+}
+
+// decodeFirst returns the first document of data and whether data holds
+// nothing after it.
+func decodeFirst(data []byte) (doc *yaml.Node, alone bool, err error) {
+	doc = &yaml.Node{}
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	if err := dec.Decode(doc); err != nil {
+		return doc, false, err
+	}
+	return doc, errors.Is(dec.Decode(&yaml.Node{}), io.EOF), nil
+}
+
+// outline lists what a document says and where, without its comments:
+// one before a --- line belongs to either side of it.
+func outline(doc *yaml.Node) string {
+	var b strings.Builder
+	walk(doc, func(n *yaml.Node) {
+		fmt.Fprintf(&b, "%d:%d %d %q %q %q %d\n", n.Line, n.Column, n.Kind, n.Tag, n.Anchor, n.Value, len(n.Content))
+	})
+	return b.String()
+}
+
+// firstDocumentEnd returns the offset of the marker line that ends the
+// first document when another one follows, or len(data). In valid YAML
+// a line that starts with --- or ... and a blank is always a marker:
+// inside a quoted string or a flow collection it is a syntax error, and
+// a block scalar is indented.
+func firstDocumentEnd(data []byte) int {
+	started, end := false, -1
+	pos := 0
+	if bytes.HasPrefix(data, []byte("\uFEFF")) {
+		pos = len("\uFEFF")
+	}
+	for pos < len(data) {
+		line := data[pos:]
+		next := len(data)
+		if i := bytes.IndexFunc(line, isBreak); i >= 0 {
+			_, size := utf8.DecodeRune(line[i:])
+			line, next = line[:i], pos+i+size
+		}
+		switch text := bytes.TrimLeft(line, " \t"); {
+		case isMarker(line, "---"):
+			if end >= 0 {
+				return end
+			}
+			if started {
+				return pos
+			}
+			started = true
+		case isMarker(line, "..."):
+			if started && end < 0 {
+				end = pos
+			}
+		case len(text) > 0 && text[0] != '#' && line[0] != '%':
+			started = true
+		}
+		pos = next
+	}
+	return len(data)
+}
+
+func isMarker(line []byte, marker string) bool {
+	after, ok := bytes.CutPrefix(line, []byte(marker))
+	return ok && (len(after) == 0 || after[0] == ' ' || after[0] == '\t')
 }
 
 // merge writes cfg into old. When old is an existing config document,
@@ -117,23 +220,29 @@ func merge(cfg *Config, old []byte) ([]byte, error) {
 func parse(data []byte) (*Config, error) {
 	var cfg Config
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
-		return nil, withoutValues(err)
+		return nil, WithoutValues(err)
 	}
 	return &cfg, nil
 }
 
-// withoutValues describes a yaml.v3 error by its kind and line. Of the
+// WithoutValues describes a yaml.v3 error by its kind and line. Of the
 // library's messages only syntax errors ("yaml: line N: ...") are passed
 // on, as they are fixed texts; the others may quote a value, a key or an
-// anchor name.
-func withoutValues(err error) error {
+// anchor name. For an unknown field see UnknownField.
+func WithoutValues(err error) error {
 	var typeErr *yaml.TypeError
 	if errors.As(err, &typeErr) {
 		var problems []string
 		for _, e := range typeErr.Errors {
 			problem := "a value has the wrong type"
-			if _, detail, _ := strings.Cut(e, ": "); strings.HasPrefix(detail, "mapping key ") {
+			detail := e
+			if _, rest, found := strings.Cut(e, ": "); found && strings.HasPrefix(e, "line ") {
+				detail = rest
+			}
+			if strings.HasPrefix(detail, "mapping key ") {
 				problem = "a key is written twice"
+			} else if _, unknown, ok := UnknownField(e); ok {
+				problem = unknown
 			}
 			var line int
 			if _, scanErr := fmt.Sscanf(e, "line %d:", &line); scanErr == nil {
@@ -151,6 +260,26 @@ func withoutValues(err error) error {
 			"if it is plain text, put it in quotes")
 	}
 	return errors.New("the file is not valid YAML, or a value does not fit its YAML tag (!!...)")
+}
+
+var (
+	rxUnknownField = regexp.MustCompile(`(?s)^(line \d+: )?field (.*) not found in type `)
+	rxFieldName    = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+)
+
+// UnknownField describes the message of a strict yaml.v3 decoder about an
+// unknown field, apart from its "line N: ", if it has one. ok is false for
+// any other message. The name is given only if it looks like one: in
+// {passwordFrom:x}, written without a space, the key holds the value.
+func UnknownField(message string) (line, problem string, ok bool) {
+	m := rxUnknownField.FindStringSubmatch(message)
+	if m == nil {
+		return "", "", false
+	}
+	if !rxFieldName.MatchString(m[2]) {
+		return m[1], "unknown field (its name is not shown, as it may hold a value; is a space missing after a colon?)", true
+	}
+	return m[1], fmt.Sprintf("unknown field %q", m[2]), true
 }
 
 // difference names the first place where got does not say what want
@@ -418,9 +547,11 @@ func onlyComments(data []byte) bool {
 // splitLines splits data at every line break yaml.v3 knows, blank lines
 // left out.
 func splitLines(data []byte) []string {
-	return strings.FieldsFunc(string(data), func(r rune) bool {
-		return strings.ContainsRune("\n\r\u0085\u2028\u2029", r)
-	})
+	return strings.FieldsFunc(string(data), isBreak)
+}
+
+func isBreak(r rune) bool {
+	return strings.ContainsRune("\n\r\u0085\u2028\u2029", r)
 }
 
 func keepComments(to, from *yaml.Node) {

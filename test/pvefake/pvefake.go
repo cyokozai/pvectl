@@ -6,6 +6,7 @@
 package pvefake
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -34,10 +35,22 @@ type Guest struct {
 	// the row of a guest pvestatd has not measured yet: no name, no
 	// sizing.
 	ClusterStatus string
+	// ClusterName, when non-empty, is the name /cluster/resources reports
+	// instead of Name: Proxmox's placeholder for a new guest (#127), or
+	// the old name of a guest renamed a moment ago.
+	ClusterName string
 	// Unlisted keeps the guest out of /cluster/resources while the
 	// node's own guest list and its config have it: the first seconds
 	// after a create, before pvestatd sees it (#119).
 	Unlisted bool
+	// AlsoListedOn, when non-empty, is a second node whose own guest
+	// list has the guest too: a migration read on the source before the
+	// move and on the target after it (#152).
+	AlsoListedOn string
+	// ConfigMissing answers GET .../config as for a guest without a
+	// config file, while the lists still have it: a create not finished
+	// yet, or a guest just deleted (#155).
+	ConfigMissing bool
 	// Pool is the resource pool the guest was created into.
 	Pool   string
 	Config map[string]any
@@ -109,7 +122,8 @@ type Server struct {
 	nextID int
 	// failNext maps an operation (create, clone, update, delete, start,
 	// stop) to a task exit status; the next matching task fails with it.
-	failNext map[string]string
+	failNext  map[string]string
+	afterNext map[string]func() // operation -> see AfterNext
 	// Token, when set, is the only accepted PVEAPIToken value.
 	Token string
 	// VerifyOSTemplate makes an lxc create fail unless its ostemplate is
@@ -185,6 +199,7 @@ func New() *Server {
 		guests:      map[int]*Guest{},
 		nextID:      100,
 		failNext:    map[string]string{},
+		afterNext:   map[string]func(){},
 		taskResults: map[string]string{},
 		execRuns:    map[int]int{},
 		execPID:     1000,
@@ -259,6 +274,17 @@ func (s *Server) FailNext(op, exitStatus string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.failNext[op] = exitStatus
+}
+
+// AfterNext runs change once the next task of the given operation is
+// done, before its answer is sent: somebody else at work on the cluster
+// while a command runs. change may call the Server's methods. The
+// operation "list" is no task but the read of a node's own guest list,
+// whose answer is the one from before the change.
+func (s *Server) AfterNext(op string, change func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.afterNext[op] = change
 }
 
 // SetExec programs the guest agent's answers for subsequent
@@ -451,7 +477,7 @@ func (s *Server) handleResources(w http.ResponseWriter, _ *http.Request) {
 		row := map[string]any{
 			"id":     fmt.Sprintf("%s/%d", g.Type, g.VMID),
 			"vmid":   float64(g.VMID),
-			"name":   g.Name,
+			"name":   cmp.Or(g.ClusterName, g.Name),
 			"node":   g.Node,
 			"type":   g.Type,
 			"status": status,
@@ -505,6 +531,7 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		g, ok := s.guests[vmid]
 		var config map[string]any
+		missing := ok && g.ConfigMissing
 		if ok {
 			config = map[string]any{}
 			for k, v := range g.Config {
@@ -512,6 +539,14 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		s.mu.Unlock()
+		if missing {
+			dir := "qemu-server"
+			if m[2] == "lxc" {
+				dir = "lxc"
+			}
+			writeAPIError(w, fmt.Sprintf("Configuration file 'nodes/%s/%s/%d.conf' does not exist", m[1], dir, vmid))
+			return
+		}
 		if !ok {
 			if m[2] == "lxc" {
 				// A JSON error body, as Proxmox VE sends: the SDK treats it
@@ -931,7 +966,20 @@ func (s *Server) finishTask(w http.ResponseWriter, node, op string) {
 		w.Header().Set("Connection", "close")
 	}
 	s.mu.Unlock()
+	s.runAfterNext(op)
 	writeData(w, upid)
+}
+
+// runAfterNext makes the change that AfterNext set for op, if any. The
+// caller does not hold s.mu.
+func (s *Server) runAfterNext(op string) {
+	s.mu.Lock()
+	change := s.afterNext[op]
+	delete(s.afterNext, op)
+	s.mu.Unlock()
+	if change != nil {
+		change()
+	}
 }
 
 // materializeDisks rewrites the allocation form a manifest sends
@@ -1127,10 +1175,9 @@ func (s *Server) handleNodeGuests(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	list := []any{}
 	for _, g := range s.guests {
-		if g.Node != m[1] || g.Type != m[2] {
+		if (g.Node != m[1] && g.AlsoListedOn != m[1]) || g.Type != m[2] {
 			continue
 		}
 		row := map[string]any{
@@ -1150,6 +1197,8 @@ func (s *Server) handleNodeGuests(w http.ResponseWriter, r *http.Request) {
 		}
 		list = append(list, row)
 	}
+	s.mu.Unlock()
+	s.runAfterNext("list")
 	writeData(w, list)
 }
 

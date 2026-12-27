@@ -369,6 +369,26 @@ func TestConfigCommands(t *testing.T) {
 		}
 	})
 
+	// #156: pvectl edits the first document and leaves the others alone.
+	t.Run("use-context keeps later documents", func(t *testing.T) {
+		e := newEnv(t)
+		original := strings.TrimPrefix(testConfig, "\n") + "---\n# second document\nbackup:\n  schedule: daily\n\n  keep: 7\n"
+		if err := os.WriteFile(e.configPath, []byte(original), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.run(t, "config", "use-context", "development"); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(e.configPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := strings.Replace(original, "current-context: production", "current-context: development", 1)
+		if string(data) != want {
+			t.Errorf("saved file:\n%s\nwant:\n%s", data, want)
+		}
+	})
+
 	t.Run("view redacts secrets", func(t *testing.T) {
 		e := newEnv(t)
 		if err := e.run(t, "config", "view"); err != nil {

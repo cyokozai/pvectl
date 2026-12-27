@@ -104,8 +104,10 @@ pass show pve/token | pvectl config init \
 保存では pvectl が変える項目だけを書き換え、コメント、pvectl の知らないキー、
 キーの順序を残す。体裁は完全には残らない: 項目の間の空行、文書の区切り（`---`・
 `...`）、`%YAML` の行、BOM、CRLF の改行は落ち、リストの字下げは変わることがあり、
-消えるキーの行にあるコメントは一緒に消える。読んで残すのはファイルの最初の文書
-だけ。YAML のアンカー・エイリアス・マージキー（`<<`）は、変わらない項目では残る。
+消えるキーの行にあるコメントは一緒に消える。pvectl が読んで書き換えるのは
+ファイルの最初の YAML 文書だけで、2 つ目の文書の `---` の行から後ろは 1 バイトも
+変えずに残す。最初の文書の終わりがはっきりしないときは、エラーで止まり、ファイルは
+元のまま残る。YAML のアンカー・エイリアス・マージキー（`<<`）は、変わらない項目では残る。
 変わる項目のエイリアスは値に置き換わることがある。これらを壊さずに書けない変更は、
 エラーで止まり、ファイルは元のまま残る。
 ファイルは権限 0600 で原子的に置き換える。ファイルが symlink なら、リンク先を
@@ -186,14 +188,14 @@ pvectl describe vm web-server
 
 | 動詞 | |
 |---|---|
-| `get TYPE [NAME...]` | リソースの一覧または表示 |
-| `describe TYPE NAME` | ライブ状態の詳細 |
+| `get TYPE [NAME\|VMID...]` | リソースの一覧または表示 |
+| `describe TYPE NAME\|VMID...` | ライブ状態の詳細 |
 | `apply -f FILE` | マニフェストから作成または更新（冪等） |
 | `diff -f FILE` | 宣言キーの差分。exit 0 差分なし、1 差分あり、>1 エラー |
-| `delete TYPE NAME` / `delete -f FILE` | 名前またはマニフェストで削除 |
-| `start TYPE NAME` / `stop TYPE NAME` | ゲストの電源を入れる／切る |
-| `exec TYPE NAME -- CMD` | QEMU guest agent 経由でゲスト内でコマンドを実行 |
-| `migrate TYPE NAME --to NODE` | ゲストを別ノードへ移動 |
+| `delete TYPE NAME\|VMID...` / `delete -f FILE` | 名前・vmid・マニフェストで削除 |
+| `start TYPE NAME\|VMID...` / `stop TYPE NAME\|VMID...` | ゲストの電源を入れる／切る |
+| `exec TYPE NAME\|VMID -- CMD` | QEMU guest agent 経由でゲスト内でコマンドを実行 |
+| `migrate TYPE NAME\|VMID --to NODE` | ゲストを別ノードへ移動 |
 | `config SUBCOMMAND` | `init` / `view` / `get-contexts` / `current-context` / `use-context` |
 | `completion SHELL` | `bash` / `zsh` / `fish` / `powershell` |
 | `version` | バージョン、コミット、ビルド日時 |
@@ -204,6 +206,41 @@ pvectl describe vm web-server
 （[linuxcontainer.jp.md](linuxcontainer.jp.md)）。`node` / `no` と
 `storage` / `sto` は読み取り専用の `Node` と `Storage` を指す。新しい kind はリソース
 レジストリを通じて参加するので、新しいコマンドなしに上記すべての動詞を得る。
+
+VM と LXC コンテナは、名前でも vmid でも指せる。Proxmox VE は同じ名前のゲストを
+複数許すので、そのときは vmid で区別する。
+
+```console
+$ pvectl stop vm web
+Error: virtualmachine "web" matches vmids 120 (node pve1), 140 (node pve1); name one by its vmid, for example: pvectl stop vm 120
+$ pvectl stop vm 140
+virtualmachine/web (vmid 140) stopped
+```
+
+名前と vmid は混ぜてよく、同じゲストを 2 回指しても 1 回として扱う。数字だけの引数は
+vmid として引く。読み取りだけの `get` と `describe` は、その `TYPE` にその vmid の
+ゲストが無いとき、名前として引き直す。ゲストを操作する命令（`delete`・`stop`・`start`・
+`migrate`・`exec`）は、引き直さずにエラーで止まり、その数字を名前に持つゲストが
+あればその vmid を示す。`0120` のように vmid になり得ない数字も同じである。
+
+```console
+$ pvectl delete vm 902
+Error: virtualmachine "902": not found (no VirtualMachine has vmid 902; vmid 904 is named "902"); use: pvectl delete vm 904
+```
+
+案内されるコマンドは、指定した `--config` と `--context` を含むので、同じクラスターに届く。
+
+`delete`・`stop`・`start` は、すべての引数（`delete -f` ではすべての文書）がそれぞれ
+1 台のゲストに決まらなければ、何も操作しない。2 つ目以降のゲストは操作の直前に
+引き直し、その vmid が別の名前か別の種類のゲストに変わっていれば、そこで止まる。
+マニフェストの `metadata.name` は常に名前である。vmid を固定するには `spec.vmid` を使う。
+`spec.vmid` があるとき、`delete -f` は名前と vmid の両方が合うゲストだけを削除し、
+その名前のゲストの vmid が違えばエラーで止まる。知らないフィールド（`spec.vmdi` や、
+`spec` の外に書いた `vmid`）、不正な値、値の無い `spec.vmid` があるマニフェストは拒否し、
+何も削除しない。確かめるのはマニフェストに書いてあることだけである。`passwordFrom` の参照先や
+`sshKeysFrom` のファイルは手元に無くてもよく、作成時だけ必要な項目（VM の `cores` と `memory`、
+コンテナの `osTemplate`）も無くてよい。マニフェストが拒否されるときは、
+`pvectl delete vm 120` のように vmid で削除できる。
 
 すべての動詞が受け付けるグローバルフラグ:
 
@@ -232,7 +269,7 @@ pvectl delete -f vm.yaml
 
 `delete` は動いているゲストを止めない。電源状態を `status/current` から読み、
 動いていれば Proxmox の 500 をそのまま出す代わりに、先に止めるよう案内する
-エラー（`pvectl stop vm web-server`）で終わる。
+エラー（`pvectl stop vm 120`）で終わる。
 
 ### `get` が出力の形式ごとに読むもの
 

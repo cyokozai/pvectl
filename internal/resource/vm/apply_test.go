@@ -795,7 +795,7 @@ func TestGetYAMLRoundTrip(t *testing.T) {
 	// get -o yaml output must decode and apply as unchanged.
 	h := NewHandler()
 	f := seededFake()
-	obj, err := h.Get(context.Background(), f, "web-server", resource.ReadOptions{})
+	obj, err := h.getNamed(context.Background(), f, "web-server")
 	if err != nil {
 		t.Fatalf("Get() error = %v", err)
 	}
@@ -1011,7 +1011,7 @@ func TestApplyNICUntagged(t *testing.T) {
 		h := NewHandler()
 		f := seededFake()
 		f.Configs[100]["net0"] = "virtio=BC:24:11:AA:BB:CC,bridge=vmbr0"
-		obj, err := h.Get(context.Background(), f, "web-server", resource.ReadOptions{})
+		obj, err := h.getNamed(context.Background(), f, "web-server")
 		if err != nil {
 			t.Fatalf("Get() error = %v", err)
 		}

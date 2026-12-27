@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -10,6 +11,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/cyokozai/pvectl/internal/config"
 )
 
 // stdin is swappable for tests of the "-f -" path.
@@ -21,26 +24,47 @@ var manifestExtensions = map[string]bool{".yaml": true, ".yml": true, ".json": t
 // Decode reads a (possibly multi-document) YAML or JSON stream and returns
 // one Unstructured per non-empty document. source labels error messages
 // and is suffixed with "[i]" when the stream holds multiple documents.
+// Unknown keys are errors here as in the spec: a vmid written outside the
+// spec would be ignored, and the name alone could mean another guest. So
+// is a key that is null, at any depth: yaml.v3 skips its line in silence.
 func Decode(r io.Reader, source string) ([]*Unstructured, error) {
-	dec := yaml.NewDecoder(r)
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return nil, fmt.Errorf("%s: failed to read: %w", source, err)
+	}
+	// Decoding a yaml.Node cannot refuse unknown fields, so the documents
+	// are read twice, in step.
+	nodes := yaml.NewDecoder(bytes.NewReader(data))
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
 
 	var objs []*Unstructured
 	for i := 0; ; i++ {
-		var node yaml.Node
-		err := dec.Decode(&node)
+		var doc yaml.Node
+		var obj *Unstructured
+		err := nodes.Decode(&doc)
+		if err == nil {
+			err = refuseNullKeys(&doc)
+		}
+		if err == nil {
+			err = dec.Decode(&obj)
+		}
 		if errors.Is(err, io.EOF) {
 			break
+		}
+		if typeErr, ok := errors.AsType[*yaml.TypeError](err); ok {
+			for j, problem := range typeErr.Errors {
+				if line, unknown, ok := config.UnknownField(problem); ok {
+					typeErr.Errors[j] = line + unknown
+				}
+			}
+			return nil, fmt.Errorf("%s: failed to decode document %d: %w", source, i, err)
 		}
 		if err != nil {
 			return nil, fmt.Errorf("%s: failed to parse document %d: %w", source, i, err)
 		}
-		if isEmptyDocument(&node) {
-			continue
-		}
-
-		obj := &Unstructured{}
-		if err := node.Decode(obj); err != nil {
-			return nil, fmt.Errorf("%s: failed to decode document %d: %w", source, i, err)
+		if obj == nil {
+			continue // empty, comments only, or null
 		}
 		objs = append(objs, obj)
 	}
@@ -58,6 +82,26 @@ func Decode(r io.Reader, source string) ([]*Unstructured, error) {
 		}
 	}
 	return objs, nil
+}
+
+// refuseNullKeys returns a *yaml.TypeError, as the strict decoder does for
+// an unknown field, with every mapping key below n that is null.
+func refuseNullKeys(n *yaml.Node) error {
+	var problems []string
+	var walk func(*yaml.Node)
+	walk = func(n *yaml.Node) {
+		for i, child := range n.Content {
+			if n.Kind == yaml.MappingNode && i%2 == 0 && child.ShortTag() == "!!null" {
+				problems = append(problems, fmt.Sprintf("line %d: a key is null (empty, ~ or null), so its value would be ignored", child.Line))
+			}
+			walk(child)
+		}
+	}
+	walk(n)
+	if len(problems) > 0 {
+		return &yaml.TypeError{Errors: problems}
+	}
+	return nil
 }
 
 // DecodeFiles decodes manifests from the given paths in order.
@@ -135,20 +179,4 @@ func decodeFile(path string) ([]*Unstructured, error) {
 		obj.Dir = filepath.Dir(path)
 	}
 	return objs, nil
-}
-
-// isEmptyDocument reports whether a decoded document node holds no content
-// (empty document, comment-only document, or explicit null).
-func isEmptyDocument(node *yaml.Node) bool {
-	if node.Kind == 0 {
-		return true
-	}
-	if node.Kind == yaml.DocumentNode {
-		if len(node.Content) == 0 {
-			return true
-		}
-		c := node.Content[0]
-		return c.Kind == yaml.ScalarNode && c.Tag == "!!null"
-	}
-	return false
 }

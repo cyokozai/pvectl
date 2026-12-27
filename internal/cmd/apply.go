@@ -36,12 +36,9 @@ unchanged manifest is a no-op. Every Proxmox task is awaited.`,
 			if err != nil {
 				return err
 			}
-			objs, err := runtime.DecodeFiles(filenames)
+			objs, err := decodeManifests(filenames)
 			if err != nil {
 				return err
-			}
-			if len(objs) == 0 {
-				return errors.New("no objects found in the given files")
 			}
 
 			var client api.Client
@@ -73,6 +70,18 @@ unchanged manifest is a no-op. Every Proxmox task is awaited.`,
 	return cmd
 }
 
+// decodeManifests reads the documents given to apply -f and delete -f.
+func decodeManifests(filenames []string) ([]*runtime.Unstructured, error) {
+	objs, err := runtime.DecodeFiles(filenames)
+	if err != nil {
+		return nil, err
+	}
+	if len(objs) == 0 {
+		return nil, errors.New("no objects found in the given files")
+	}
+	return objs, nil
+}
+
 func applyOne(cmd *cobra.Command, f *cliopt.Factory, reg *resource.Registry, client api.Client, obj *runtime.Unstructured, opts resource.ApplyOptions) error {
 	h, err := reg.ForObject(obj)
 	if err != nil {
@@ -84,7 +93,7 @@ func applyOne(cmd *cobra.Command, f *cliopt.Factory, reg *resource.Registry, cli
 	}
 	res, err := applier.Apply(cmd.Context(), client, obj, opts)
 	if err != nil {
-		return err
+		return withGlobalArgs(f, err)
 	}
 	logPlan(f.Logger(), resourceID(h, obj.Metadata.Name), string(res.Action), res.Diff)
 	for _, w := range res.Warnings {

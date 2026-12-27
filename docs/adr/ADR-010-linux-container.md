@@ -31,8 +31,9 @@ LXC が VM と違う点は次のとおり。
 
 - `GVK = pve.io/v1alpha1, LinuxContainer`。短縮名は `lxc` / `ct` / `linuxcontainer` / `linuxcontainers`
 - `metadata.name` は LXC の `hostname` に対応させる。別フィールドの `hostname` は持たない（名前が 2 つになると `get` の名前解決が曖昧になる）
-- 名前解決は `/cluster/resources` を `type == lxc` に絞る。VM と同名の LXC が並存しても互いに干渉しない（`vm` 側の `findQemu` と対称）
+- 名前解決は `/cluster/resources` を `type == lxc` に絞る。VM と同名の LXC が並存しても互いに干渉しない
 - 共通化は行わない。ゲスト検索と電源状態の収束は `internal/resource/lxc` に**複製**する。kind が 3 つ目になった時点で抽出する（2 つで抽出すると vm パッケージへの変更が並列作業を直列化させる）
+- **2026-12-26 改訂（#158）**: ゲスト検索だけを `internal/resource/find_guest.go` の `FindGuest` に抽出した。引数を名前でも vmid でも受け付ける規則を、`vm`・`lxc`・`exec`・`migrate` で 1 か所にするため。電源状態の収束は複製のまま
 
 ### 2. spec
 

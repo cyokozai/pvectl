@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/cyokozai/pvectl/internal/api"
@@ -23,12 +24,9 @@ import (
 //	  finally   → converge the power state to spec.runStrategy
 func (h *Handler) Apply(ctx context.Context, c api.Client, obj *runtime.Unstructured, opts resource.ApplyOptions) (*resource.ApplyResult, error) {
 	name := obj.Metadata.Name
-	spec, err := decodeSpec(obj)
+	spec, err := readSpec(obj, validateSpec)
 	if err != nil {
 		return nil, err
-	}
-	if err := validateSpec(name, spec); err != nil {
-		return nil, fmt.Errorf("%s: %w", obj.Source, err)
 	}
 
 	if opts.DryRun == resource.DryRunClient {
@@ -207,8 +205,11 @@ func isTaskTimeout(err error) bool {
 
 func (h *Handler) applyUpdate(ctx context.Context, c api.Client, name string, spec *Spec, ref *api.GuestRef, opts resource.ApplyOptions) (*resource.ApplyResult, error) {
 	if ref.Node != spec.TargetNode {
-		return nil, fmt.Errorf("linuxcontainer %q exists on node %q but the manifest declares %q; apply does not migrate (use pvectl migrate ct)",
-			name, ref.Node, spec.TargetNode)
+		return nil, &resource.SuggestionError{
+			Problem: fmt.Sprintf("linuxcontainer %q exists on node %q but the manifest declares %q; apply does not migrate, so move it first",
+				name, ref.Node, spec.TargetNode),
+			Args: []string{"migrate", resource.LinuxContainer.Arg, strconv.Itoa(ref.VMID), "--to", spec.TargetNode},
+		}
 	}
 
 	// The cluster row carries the pool, which GuestRef does not know.
@@ -290,7 +291,7 @@ func (h *Handler) resolveRef(ctx context.Context, c api.Client, name string, spe
 		if err == nil {
 			// A config read failure is returned as it is: ErrNotFound
 			// here must not fall through to the create branch below.
-			if owner, err = nameFromConfig(ctx, c, owner, name); err != nil {
+			if owner, err = resource.NameFromConfig(ctx, c, resource.LinuxContainer, owner, name); err != nil {
 				return nil, err
 			}
 		}
@@ -303,7 +304,7 @@ func (h *Handler) resolveRef(ctx context.Context, c api.Client, name string, spe
 		case errors.Is(err, api.ErrNotFound):
 			// Creating under a pinned vmid: the name must not already be
 			// taken by another container, or apply would duplicate it.
-			existing, findErr := h.findLxc(ctx, c, name)
+			existing, findErr := resource.FindManifestGuest(ctx, c, resource.LinuxContainer, name)
 			if findErr == nil {
 				// The container found by name can be the pinned one itself:
 				// created a moment ago, it is on its node's list but not
@@ -323,7 +324,7 @@ func (h *Handler) resolveRef(ctx context.Context, c api.Client, name string, spe
 		}
 	}
 
-	summary, err := h.findLxc(ctx, c, name)
+	summary, err := resource.FindManifestGuest(ctx, c, resource.LinuxContainer, name)
 	switch {
 	case err == nil:
 		return refOf(summary), nil
@@ -338,12 +339,9 @@ func (h *Handler) resolveRef(ctx context.Context, c api.Client, name string, spe
 // manifest, without writing anything.
 func (h *Handler) Diff(ctx context.Context, c api.Client, obj *runtime.Unstructured) (*diff.Result, error) {
 	name := obj.Metadata.Name
-	spec, err := decodeSpec(obj)
+	spec, err := readSpec(obj, validateSpec)
 	if err != nil {
 		return nil, err
-	}
-	if err := validateSpec(name, spec); err != nil {
-		return nil, fmt.Errorf("%s: %w", obj.Source, err)
 	}
 
 	desired := desiredParams(name, spec)
@@ -359,30 +357,6 @@ func (h *Handler) Diff(ctx context.Context, c api.Client, obj *runtime.Unstructu
 	}
 	d := diff.Compute(current, desired, NormalizeRules(desired))
 	return &d, nil
-}
-
-// nameFromConfig names a container by the hostname in its config when
-// the cluster row does not carry want. pvestatd refreshes
-// /cluster/resources only every few seconds, so a container created
-// moments ago is listed without a name (#111) or under Proxmox's
-// placeholder "CT<vmid>" (#127); its config is not behind. A row named
-// want, and a guest of another kind, are returned as they are, without
-// the extra GET, and so is the row of a config that has no hostname.
-func nameFromConfig(ctx context.Context, c api.Client, owner *api.GuestSummary, want string) (*api.GuestSummary, error) {
-	if owner.Name == want || owner.Type != "lxc" {
-		return owner, nil
-	}
-	cfg, err := c.LxcConfig(ctx, refOf(owner))
-	if err != nil {
-		return nil, err
-	}
-	hostname, _ := cfg["hostname"].(string)
-	if hostname == "" {
-		return owner, nil
-	}
-	named := *owner
-	named.Name = hostname
-	return &named, nil
 }
 
 // checkVMIDOwner rejects a pinned vmid that belongs to a different

@@ -21,6 +21,7 @@ import (
 	"github.com/cyokozai/pvectl/internal/api"
 	"github.com/cyokozai/pvectl/internal/cliopt"
 	"github.com/cyokozai/pvectl/internal/config"
+	"github.com/cyokozai/pvectl/internal/resource"
 )
 
 // Terminal seams for config init. Tests swap them to script a keyboard.
@@ -433,7 +434,8 @@ func runConfigInit(cmd *cobra.Command, f *cliopt.Factory, o *configInitOptions) 
 	if setCurrent {
 		fmt.Fprintf(out, "Current context is now %q.\n", name)
 	} else {
-		fmt.Fprintf(out, "Use it with --context %s, or switch with: pvectl config use-context %s\n", name, name)
+		fmt.Fprintf(out, "Use it with --context %s, or switch with: %s\n", name,
+			resource.CommandLine(globalArgs(f), []string{"config", "use-context", name}))
 	}
 	fmt.Fprintln(out, "Tip: enable shell completion with `pvectl completion <bash|zsh|fish|powershell> --help`.")
 	return nil

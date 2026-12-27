@@ -170,7 +170,7 @@ spec:
     memory: 512
 `
 		_, err := apply(t, f, doc, resource.ApplyOptions{})
-		if err == nil || !strings.Contains(err.Error(), "lxc") {
+		if err == nil || !strings.Contains(err.Error(), "LinuxContainer") {
 			t.Fatalf("Apply() error = %v, want a refusal naming the lxc guest", err)
 		}
 		if len(f.Clones) != 0 {
@@ -214,7 +214,7 @@ func TestLifecycleIgnoresSameNamedLinuxContainer(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("get", func(t *testing.T) {
-		obj, err := h.Get(ctx, sameNameFake(), "web-server", resource.ReadOptions{})
+		obj, err := h.getNamed(ctx, sameNameFake(), "web-server")
 		if err != nil {
 			t.Fatalf("Get() error = %v", err)
 		}
@@ -226,7 +226,7 @@ func TestLifecycleIgnoresSameNamedLinuxContainer(t *testing.T) {
 	t.Run("delete", func(t *testing.T) {
 		f := sameNameFake()
 		f.LiveStatus = map[int]string{100: "stopped"} // a running VM is not deleted (#112)
-		if err := h.Delete(ctx, f, "web-server"); err != nil {
+		if err := h.deleteNamed(ctx, f, "web-server"); err != nil {
 			t.Fatalf("Delete() error = %v", err)
 		}
 		if len(f.Deletes) != 1 || f.Deletes[0].VMID != 100 {
@@ -237,10 +237,10 @@ func TestLifecycleIgnoresSameNamedLinuxContainer(t *testing.T) {
 
 	t.Run("start and stop", func(t *testing.T) {
 		f := sameNameFake()
-		if err := h.Start(ctx, f, "web-server"); err != nil {
+		if err := h.startNamed(ctx, f, "web-server"); err != nil {
 			t.Fatalf("Start() error = %v", err)
 		}
-		if err := h.Stop(ctx, f, "web-server"); err != nil {
+		if err := h.stopNamed(ctx, f, "web-server"); err != nil {
 			t.Fatalf("Stop() error = %v", err)
 		}
 		if len(f.Starts) != 1 || f.Starts[0].VMID != 100 || len(f.Stops) != 1 || f.Stops[0].VMID != 100 {

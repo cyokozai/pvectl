@@ -108,7 +108,10 @@ pvectl does not know and the order of keys are kept. Layout is not kept
 exactly: blank lines between entries, document markers (`---`, `...`), `%YAML`
 lines, a byte order mark and CRLF line endings are dropped, lists may be
 indented differently, and a key that is removed takes the comment on its line
-with it. Only the first document of a file is read and kept. YAML anchors,
+with it. pvectl reads and edits only the first YAML document of the file;
+everything from the `---` line of the second document on is kept byte for byte.
+When it is not clear where the first document ends, pvectl stops with an error
+and leaves the file as it was. YAML anchors,
 aliases and merge keys (`<<`) stay in entries that do not change; an alias
 whose entry changes may be replaced by its value. When a change cannot be
 written without breaking them, pvectl stops with an error and leaves the file
@@ -191,14 +194,14 @@ power state and `onboot`.
 
 | Verb | |
 |---|---|
-| `get TYPE [NAME...]` | list or show resources |
-| `describe TYPE NAME` | detailed live state |
+| `get TYPE [NAME\|VMID...]` | list or show resources |
+| `describe TYPE NAME\|VMID...` | detailed live state |
 | `apply -f FILE` | create or update from manifests (idempotent) |
 | `diff -f FILE` | managed-key diff; exit 0 in sync, 1 drift, >1 error |
-| `delete TYPE NAME` / `delete -f FILE` | delete by name or by manifest |
-| `start TYPE NAME` / `stop TYPE NAME` | power a guest on or off |
-| `exec TYPE NAME -- CMD` | run a command in a guest via the QEMU guest agent |
-| `migrate TYPE NAME --to NODE` | move a guest to another node |
+| `delete TYPE NAME\|VMID...` / `delete -f FILE` | delete by name, vmid, or manifest |
+| `start TYPE NAME\|VMID...` / `stop TYPE NAME\|VMID...` | power a guest on or off |
+| `exec TYPE NAME\|VMID -- CMD` | run a command in a guest via the QEMU guest agent |
+| `migrate TYPE NAME\|VMID --to NODE` | move a guest to another node |
 | `config SUBCOMMAND` | `init` / `view` / `get-contexts` / `current-context` / `use-context` |
 | `completion SHELL` | `bash` / `zsh` / `fish` / `powershell` |
 | `version` | version, commit, and build date |
@@ -209,6 +212,46 @@ and `linuxcontainers` name `LinuxContainer` (see
 [linuxcontainer.md](linuxcontainer.md)); `node` / `no` and `storage` / `sto`
 name the read-only `Node` and `Storage`. New kinds join through a resource
 registry, so they gain every verb above without a new command.
+
+A VM or an LXC container is given by its name or its vmid. Proxmox VE lets
+several guests share a name; the vmid tells them apart:
+
+```console
+$ pvectl stop vm web
+Error: virtualmachine "web" matches vmids 120 (node pve1), 140 (node pve1); name one by its vmid, for example: pvectl stop vm 120
+$ pvectl stop vm 140
+virtualmachine/web (vmid 140) stopped
+```
+
+Names and vmids can be mixed, and a guest given twice counts once. An argument
+that is only digits is a vmid. `get` and `describe`, which only read, take it
+as a name when no guest of that `TYPE` has the vmid. The commands that act on a
+guest (`delete`, `stop`, `start`, `migrate`, `exec`) stop with an error instead,
+also for digits that cannot be a vmid (`0120`), and give the vmid of the guest
+that has the digits as its name:
+
+```console
+$ pvectl delete vm 902
+Error: virtualmachine "902": not found (no VirtualMachine has vmid 902; vmid 904 is named "902"); use: pvectl delete vm 904
+```
+
+A suggested command repeats the `--config` and `--context` you gave, so it
+reaches the same cluster.
+
+`delete`, `stop`, and `start` do nothing unless every argument, or every
+document given to `delete -f`, matches one guest. Each guest after the first is
+looked up again just before its turn, and the command stops if its vmid now
+belongs to a guest of another name or kind.
+
+In a manifest, `metadata.name` is always a name; pin a vmid there with
+`spec.vmid`. `delete -f` then deletes only the guest that has both, and stops
+with an error if the guest of that name has another vmid. It refuses a manifest
+with an unknown field (`spec.vmdi`, or a `vmid` outside `spec`), an invalid
+value, or a `spec.vmid` with no value, and then deletes nothing. It checks only
+what the manifest itself says. The targets of `passwordFrom` and `sshKeysFrom`
+need not exist, and what only a create needs may be missing: `cores` and
+`memory` of a VM, `osTemplate` of a container. A guest whose manifest is refused
+can still be deleted by vmid (`pvectl delete vm 120`).
 
 Global flags, accepted by every verb:
 
@@ -237,7 +280,7 @@ pvectl delete -f vm.yaml
 
 `delete` does not stop a running guest. It reads the power state from
 `status/current` and, if the guest is running, exits with an error that says to
-stop it first (`pvectl stop vm web-server`) instead of passing on Proxmox's
+stop it first (`pvectl stop vm 120`) instead of passing on Proxmox's
 bare 500.
 
 ### What `get` reads, per output format

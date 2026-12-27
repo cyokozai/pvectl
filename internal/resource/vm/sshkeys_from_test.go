@@ -150,7 +150,7 @@ func TestSSHKeysFromRoundTrip(t *testing.T) {
 	writeKeyFile(t, dir, "id.pub", fileKeyA+"\n")
 	f := seededFake()
 
-	obj, err := NewHandler().Get(context.Background(), f, "web-server", resource.ReadOptions{})
+	obj, err := NewHandler().getNamed(context.Background(), f, "web-server")
 	if err != nil {
 		t.Fatalf("Get() error = %v", err)
 	}
