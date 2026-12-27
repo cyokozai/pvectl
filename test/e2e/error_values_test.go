@@ -1,0 +1,377 @@
+package e2e
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/cyokozai/pvectl/internal/config"
+	"github.com/cyokozai/pvectl/internal/resource/lxc"
+	"github.com/cyokozai/pvectl/internal/resource/vm"
+	"github.com/cyokozai/pvectl/internal/runtime"
+)
+
+// marks stand for a secret written in the wrong place, as text and as a
+// number.
+var marks = []string{"SECRETVALUE", "987654321"}
+
+// misplaced are the ways a secret ends up where another value belongs.
+// Each is one line of YAML.
+var misplaced = []string{
+	"SECRETVALUE-xyz",
+	"admin@pam!ci=SECRETVALUE",
+	"https://user:SECRETVALUE@example.com/",
+	"SECRETVALUE://example.com",
+	"987654321",
+	"-987654321",
+	"[SECRETVALUE]",
+	"{password: SECRETVALUE}",
+	"{passwordFrom:SECRETVALUE}",
+	"{passwordFrom:SECRETVALUE: 1, passwordFrom:SECRETVALUE: 2}",
+	"{[SECRETVALUE]: 1}",
+	"{<<: SECRETVALUE}",
+	"{~: SECRETVALUE}",
+	"*SECRETVALUE",
+	"!!int SECRETVALUE",
+	"!!binary SECRETVALUE",
+	`"\SECRETVALUE"`,
+}
+
+// Together the manifests of a kind have every field of its spec; two are
+// needed as some fields exclude each other.
+var fullManifests = map[string][]string{
+	"vm": {`
+apiVersion: pve.io/v1alpha1
+kind: VirtualMachine
+metadata:
+  name: web
+  labels: {app: web}
+  annotations: {note: x}
+spec:
+  targetNode: pve1
+  vmid: 120
+  pool: lab
+  description: text
+  resources:
+    cpu: {cores: 1, sockets: 1, type: host}
+    memory: 512
+  disks:
+    - {name: scsi0, size: 32G, storage: local, format: raw, cache: none}
+  networks:
+    - {name: net0, bridge: vmbr0, model: virtio, tag: 5}
+  cloudInit:
+    user: admin
+    passwordFrom: env:PVECTL_TEST_UNSET
+    sshKeys: [ssh-ed25519 AAAA]
+    ipConfig: ip=dhcp
+    nameserver: 192.0.2.1
+    storage: local
+  runStrategy: Manual
+  startOnBoot: true
+  tags: [web]
+  raw: {bios: ovmf}
+status: {}
+`, `
+apiVersion: pve.io/v1alpha1
+kind: VirtualMachine
+metadata: {name: web}
+spec:
+  targetNode: pve1
+  clone: template-ubuntu
+  fullClone: true
+  cloudInit:
+    storage: local
+    sshKeysFrom: {file: gone.pub}
+`},
+	"lxc": {`
+apiVersion: pve.io/v1alpha1
+kind: LinuxContainer
+metadata:
+  name: web
+  labels: {app: web}
+  annotations: {note: x}
+spec:
+  targetNode: pve1
+  vmid: 120
+  unprivileged: true
+  osTemplate:
+    url: https://example.com/debian.tar.zst
+    sha256: 0000000000000000000000000000000000000000000000000000000000000abc
+    storage: local
+  pool: lab
+  description: text
+  resources: {cores: 1, memory: 512, swap: 0}
+  rootfs: {storage: local, size: 8G}
+  mountPoints:
+    - {name: mp0, storage: local, size: 32G, path: /data}
+  networks:
+    - {name: net0, interface: eth0, bridge: vmbr0, ip: 192.0.2.5/24, gw: 192.0.2.1, tag: 5, hwaddr: "BC:24:11:00:00:01"}
+  nameserver: 192.0.2.1
+  features: {nesting: true, keyctl: true, fuse: true, mknod: true}
+  root:
+    passwordFrom: env:PVECTL_TEST_UNSET
+    sshKeys: [ssh-ed25519 AAAA]
+  runStrategy: Manual
+  startOnBoot: true
+  tags: [web]
+  raw: {arch: amd64}
+`, `
+apiVersion: pve.io/v1alpha1
+kind: LinuxContainer
+metadata: {name: web}
+spec:
+  targetNode: pve1
+  unprivileged: true
+  osTemplate: {volid: "local:vztmpl/debian.tar.zst"}
+  root:
+    sshKeysFrom: {file: gone.pub}
+`},
+}
+
+const fullConfig = `
+apiVersion: v1
+kind: Config
+users:
+  - name: a
+    user: {token: a@pam!x=y}
+  - name: b
+    user: {username: b@pam, password: x}
+nodes:
+  - name: a
+    node: {server: "https://pve.example.com:8006", insecureSkipTLSVerify: true}
+contexts:
+  - name: a
+    context: {user: a, node: a}
+current-context: a
+`
+
+// mutation is a document with one value replaced.
+type mutation struct {
+	path string // of the replaced value, "" for the whole document
+	form string
+	doc  string
+	line int // of the replaced value in doc
+}
+
+// mutations replaces every value in doc, whole blocks included, by every
+// form of a misplaced secret.
+func mutations(t *testing.T, doc string) []mutation {
+	t.Helper()
+	const placeholder = "PLACEHOLDER"
+	var root yaml.Node
+	if err := yaml.Unmarshal([]byte(doc), &root); err != nil {
+		t.Fatal(err)
+	}
+	var out []mutation
+	walkValues(root.Content[0], "", func(n *yaml.Node, path string) {
+		was := *n
+		*n = yaml.Node{Kind: yaml.ScalarNode, Value: placeholder}
+		data, err := yaml.Marshal(&root)
+		*n = was
+		if err != nil {
+			t.Fatal(err)
+		}
+		before, after, _ := strings.Cut(string(data), placeholder)
+		for _, form := range misplaced {
+			out = append(out, mutation{path: path, form: form, doc: before + form + after, line: strings.Count(before, "\n") + 1})
+		}
+	})
+	return out
+}
+
+// walkValues calls visit with every value at and below n and its path,
+// written as in pvectl's errors.
+func walkValues(n *yaml.Node, path string, visit func(*yaml.Node, string)) {
+	n.Style = 0 // one line per value, so that a line number is telling
+	switch n.Kind {
+	case yaml.MappingNode:
+		for i := 0; i < len(n.Content); i += 2 {
+			walkValues(n.Content[i+1], strings.TrimPrefix(path+"."+n.Content[i].Value, "."), visit)
+		}
+	case yaml.SequenceNode:
+		for i, item := range n.Content {
+			walkValues(item, fmt.Sprintf("%s[%d]", path, i), visit)
+		}
+	}
+	visit(n, path)
+}
+
+var rxLine = regexp.MustCompile(`line (\d+)`)
+
+// checkRefusal looks for a mark in the output of a refused command, and
+// for what tells the user where the mistake is: the path of the field, or
+// its line.
+func checkRefusal(output string, m mutation, lineOffset int) (problems []string) {
+	for _, mark := range marks {
+		if strings.Contains(output, mark) {
+			problems = append(problems, "quotes the value")
+		}
+	}
+	atLine := false
+	for _, match := range rxLine.FindAllStringSubmatch(output, -1) {
+		if line, _ := strconv.Atoi(match[1]); line == m.line+lineOffset {
+			atLine = true
+		} else {
+			problems = append(problems, fmt.Sprintf("says line %s, want line %d", match[1], m.line+lineOffset))
+		}
+	}
+	if !atLine && (m.path == "" || !strings.Contains(output, m.path)) {
+		problems = append(problems, "does not say where")
+	}
+	return problems
+}
+
+// reportOnce fails the test at the first example of each problem.
+func reportOnce(t *testing.T) func(problem, form, output string) {
+	seen := map[string]bool{}
+	return func(problem, form, output string) {
+		if !seen[problem] {
+			t.Errorf("%s, for example with %s\n  %s", problem, form, output)
+		}
+		seen[problem] = true
+	}
+}
+
+// No check of a manifest quotes what the user wrote: it can be a secret in
+// the wrong field. Every value of a manifest is replaced in turn, so that a
+// new check is covered without a test of its own.
+func TestManifestErrorsQuoteNoValue(t *testing.T) {
+	for _, g := range guestTypes {
+		for i, full := range fullManifests[g.arg] {
+			t.Run(fmt.Sprintf("%s/%d", g.arg, i), func(t *testing.T) {
+				e := newNodesEnv(t)
+				mustRun(t, e, "apply", "--dry-run=client", "-f", writeDocs(t, full))
+				first := creatableDoc(g, "db", "")
+				offset := strings.Count(first, "\n") + 1
+				path := filepath.Join(t.TempDir(), "guests.yaml")
+				refused := 0
+				report := reportOnce(t)
+				for _, m := range mutations(t, full) {
+					if err := os.WriteFile(path, []byte(first+"---\n"+m.doc), 0600); err != nil {
+						t.Fatal(err)
+					}
+					for _, verb := range []string{"apply --dry-run=client", "diff", "delete"} {
+						_, stderr, err := e.run(t, append(strings.Fields(verb), "-f", path)...)
+						if verb == "apply --dry-run=client" {
+							if err == nil {
+								break // a value that fits its field
+							}
+							refused++
+						}
+						if err == nil {
+							continue // what only a create needs
+						}
+						output := strings.ReplaceAll(stderr+err.Error(), path, "FILE")
+						if strings.HasSuffix(output, "not found") || err.Error() == "" {
+							continue // accepted by this verb; db is not in the cluster
+						}
+						for _, problem := range checkRefusal(output, m, offset) {
+							report(verb+": "+m.path+": "+problem, m.form, output)
+						}
+					}
+				}
+				if refused < 100 {
+					t.Errorf("%d manifests were refused, so this test hardly tests anything", refused)
+				}
+			})
+		}
+	}
+}
+
+// The same for the config file. The names a user gave to its entries are
+// shown, as they say which entry is meant.
+func TestConfigErrorsQuoteNoValue(t *testing.T) {
+	rxName := regexp.MustCompile(`\]\.name$`)
+	e := newNodesEnv(t)
+	refused := 0
+	report := reportOnce(t)
+	for _, m := range append(mutations(t, fullConfig), mutation{doc: fullConfig}) {
+		if err := os.WriteFile(e.configPath, []byte(m.doc), 0600); err != nil {
+			t.Fatal(err)
+		}
+		_, stderr, err := e.run(t, "config", "current-context")
+		if m.form == "" && err != nil {
+			t.Fatalf("the config is refused without a mistake: %v", err)
+		}
+		var text string
+		isText := yaml.Unmarshal([]byte(m.form), &text) == nil
+		if err == nil || rxName.MatchString(m.path) && isText {
+			continue
+		}
+		refused++
+		for _, problem := range checkRefusal(stderr+err.Error(), m, 0) {
+			report(m.path+": "+problem, m.form, err.Error())
+		}
+	}
+	if refused < 100 {
+		t.Errorf("%d configs were refused, so this test hardly tests anything", refused)
+	}
+}
+
+// A field added to a spec or to the config must be added above too, or the
+// tests would not try it.
+func TestErrorValueTestsCoverEveryField(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		docs []string
+		root reflect.Type
+		spec reflect.Type
+	}{
+		{"vm", fullManifests["vm"], reflect.TypeFor[runtime.Unstructured](), reflect.TypeFor[vm.Spec]()},
+		{"lxc", fullManifests["lxc"], reflect.TypeFor[runtime.Unstructured](), reflect.TypeFor[lxc.Spec]()},
+		{"config", []string{fullConfig}, reflect.TypeFor[config.Config](), nil},
+	} {
+		var covered []string
+		rxIndex := regexp.MustCompile(`\[\d+\]`)
+		for _, doc := range tc.docs {
+			var root yaml.Node
+			if err := yaml.Unmarshal([]byte(doc), &root); err != nil {
+				t.Fatal(err)
+			}
+			walkValues(root.Content[0], "", func(_ *yaml.Node, path string) { covered = append(covered, rxIndex.ReplaceAllString(path, "[0]")) })
+		}
+		want := fieldPaths(tc.root, "")
+		if tc.spec != nil {
+			want = append(want, fieldPaths(tc.spec, "spec")...)
+		}
+		for _, path := range want {
+			if path != "status" && !slices.Contains(covered, path) {
+				t.Errorf("%s: no document has %s", tc.name, path)
+			}
+		}
+	}
+}
+
+func fieldPaths(typ reflect.Type, path string) []string {
+	switch typ.Kind() {
+	case reflect.Pointer:
+		return fieldPaths(typ.Elem(), path)
+	case reflect.Slice:
+		return fieldPaths(typ.Elem(), path+"[0]")
+	case reflect.Struct:
+		if typ == reflect.TypeFor[yaml.Node]() {
+			return []string{path}
+		}
+		var paths []string
+		for i := range typ.NumField() {
+			field := typ.Field(i)
+			name, options, _ := strings.Cut(field.Tag.Get("yaml"), ",")
+			switch {
+			case options == "inline":
+				paths = append(paths, fieldPaths(field.Type, path)...)
+			case field.IsExported() && name != "-":
+				paths = append(paths, fieldPaths(field.Type, strings.TrimPrefix(path+"."+name, "."))...)
+			}
+		}
+		return paths
+	}
+	return []string{path}
+}
