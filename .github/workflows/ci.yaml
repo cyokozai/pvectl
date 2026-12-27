@@ -114,6 +114,27 @@ jobs:
       # Only the runner's own platform can actually be executed, so the
       # `pvectl version` smoke test stays in the `build` job.
 
+  install-script:
+    strategy:
+      fail-fast: false
+      matrix:
+        # /bin/sh is dash on ubuntu; macOS brings its own sh, awk and tar.
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: syntax
+        run: sh -n install.sh && sh -n test/install/install_test.sh
+      # Preinstalled on the ubuntu runner only.
+      - name: shellcheck
+        if: runner.os == 'Linux'
+        run: shellcheck install.sh test/install/install_test.sh
+      - name: offline tests
+        run: sh test/install/install_test.sh
+      - name: install published releases
+        run: sh test/install/install_test.sh live
+
   vulncheck:
     runs-on: ubuntu-latest
     timeout-minutes: 15
