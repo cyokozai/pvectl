@@ -483,23 +483,19 @@ want_absent "$home/.local"
 [ ! -s "$curl_log" ] || fail "it downloaded something"
 end
 
-# The last two bytes are "}" and a newline: without the brace the script is
-# incomplete, so every shorter prefix must do nothing.
+# The last two bytes are "}" and a newline, so every prefix without the brace is
+# incomplete. PATH is empty here: any command such a prefix starts, even one
+# named by the first letters of a function, shows up as "not found".
 begin "a truncated download runs nothing, at any length"
 size=$(($(wc -c <"$script")))
-: >"$work/case/out"
 n=1
 while [ "$n" -le $((size - 2)) ]; do
-	head -c "$n" "$script" |
-		env HOME="$home" TMPDIR="$tmpdir" PATH="$run_path" FIXTURES="$work/releases" CURL_LOG="$curl_log" \
-			"$shell" >/dev/null 2>&1 || true
-	if [ -s "$curl_log" ] || [ -n "$(ls -A "$home")" ]; then
-		fail "the first $n of $size bytes did something"
-		break
-	fi
+	head -c "$n" "$script" | HOME=$home TMPDIR=$tmpdir PATH=$work/none "$shell" 2>&1 || true
 	n=$((n + 1))
-done
-echo "tried 1..$((size - 2)) of $size bytes" >"$work/case/out"
+done >"$work/case/all"
+grep -i 'not found' "$work/case/all" | sort -u >"$work/case/out" || true
+[ ! -s "$work/case/out" ] || fail "a prefix ran commands"
+want_absent "$home/.local"
 end
 
 finish
