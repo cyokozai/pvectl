@@ -126,9 +126,17 @@ type MultiGetter interface {
 	GetAll(ctx context.Context, c api.Client, name string, opts ReadOptions) ([]printer.Object, error)
 }
 
+// ManifestValidator checks a manifest by itself: the fields and values
+// that every apply requires, whatever the cluster holds. It calls no API
+// and reads no file that the manifest names.
+type ManifestValidator interface {
+	ValidateManifest(obj *runtime.Unstructured) error
+}
+
 // Applier is implemented by kinds that can be declared in a manifest,
 // i.e. that support "pvectl apply" and "pvectl diff".
 type Applier interface {
+	ManifestValidator
 	Apply(ctx context.Context, c api.Client, obj *runtime.Unstructured, opts ApplyOptions) (*ApplyResult, error)
 	Diff(ctx context.Context, c api.Client, obj *runtime.Unstructured) (*diff.Result, error)
 }
@@ -136,6 +144,7 @@ type Applier interface {
 // Deleter is implemented by kinds that support "pvectl delete".
 type Deleter interface {
 	GuestHandler
+	ManifestValidator
 	Delete(ctx context.Context, c api.Client, g *Guest) error
 }
 

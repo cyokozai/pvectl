@@ -132,7 +132,9 @@ func TestDeleteManifestErrorQuotesNoValue(t *testing.T) {
 			e := newTwinsEnv(t, vmType)
 			path := writeDocs(t, head+tc.spec)
 			_, _, err := e.run(t, "delete", "-f", path)
-			if want := path + ": spec.vmid cannot be read: " + tc.want; err == nil || err.Error() != want {
+			want := path + ": spec.vmid cannot be read: " + tc.want +
+				"\n  hint: a guest can be deleted without its manifest, by its vmid: pvectl delete vm VMID"
+			if err == nil || err.Error() != want {
 				t.Errorf("error = %v\nwant    %s", err, want)
 			}
 			assertNoWrites(t, e)

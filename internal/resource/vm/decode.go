@@ -16,6 +16,24 @@ var renamedFields = map[string]string{
 		"or `passwordFrom: file:/run/secrets/vmpw`",
 }
 
+// ValidateManifest implements resource.ManifestValidator.
+func (h *Handler) ValidateManifest(obj *runtime.Unstructured) error {
+	_, err := readSpec(obj, validateSpec)
+	return err
+}
+
+// readSpec decodes a manifest's spec and checks it with validate.
+func readSpec(obj *runtime.Unstructured, validate func(string, *Spec) error) (*Spec, error) {
+	spec, err := decodeSpec(obj)
+	if err != nil {
+		return nil, err
+	}
+	if err := validate(obj.Metadata.Name, spec); err != nil {
+		return nil, fmt.Errorf("%s: %w", obj.Source, err)
+	}
+	return spec, nil
+}
+
 // decodeSpec decodes a manifest's spec, translating renamed fields into
 // migration guidance instead of a bare unknown-field error.
 func decodeSpec(obj *runtime.Unstructured) (*Spec, error) {

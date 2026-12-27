@@ -37,6 +37,9 @@ func writeGuestManifest(t *testing.T, kind, name string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "guest.yaml")
 	doc := fmt.Sprintf("apiVersion: pve.io/v1alpha1\nkind: %s\nmetadata:\n  name: %q\nspec:\n  targetNode: pve1\n", kind, name)
+	if kind == kindNames[lxcType.arg] {
+		doc += "  unprivileged: false\n"
+	}
 	if err := os.WriteFile(path, []byte(doc), 0600); err != nil {
 		t.Fatal(err)
 	}
