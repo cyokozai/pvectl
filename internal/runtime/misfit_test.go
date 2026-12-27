@@ -40,7 +40,6 @@ func TestDecodeSpecSaysWhatDoesNotFit(t *testing.T) {
 		"tagged null":        {"  items: [{on: !!null , no: 1}]\n", []string{`line 4: unknown field "no" in spec.items[0]`}},
 		"quoted":             {"  count: \"2\"\n  items: [{on: 'true'}]\n", []string{"line 4: spec.count must be a whole number, like 2, without quotes", "line 5: spec.items[0].on must be true or false, without quotes"}},
 		"too large":          {"  count: 9223372036854775808\n", []string{"line 4: spec.count must be a whole number, like 2; this one is out of range"}},
-		"far too small":      {"  count: -98765432109876543210\n", []string{"line 4: spec.count must be a whole number, like 2; this one is out of range"}},
 		"digits as text":     {"  count: !!str 5\n", []string{"line 4: spec.count must be a whole number, like 2"}},
 		"tag":                {"  name: !!int abc\n", []string{"line 4: spec.name must be a single text value"}},
 

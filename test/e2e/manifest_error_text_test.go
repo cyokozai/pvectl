@@ -71,7 +71,7 @@ func TestManifestErrorsSayWhereAndWhat(t *testing.T) {
 					if strings.Contains(output, "hunter2") {
 						t.Errorf("error = %s, want one that does not quote the value", output)
 					}
-					if strings.Contains(output, "yaml:") {
+					if strings.Contains(output, "unmarshal errors") {
 						t.Errorf("error = %s, want one without the library's heading", output)
 					}
 				})

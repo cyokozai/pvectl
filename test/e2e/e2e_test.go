@@ -65,11 +65,17 @@ current-context: e2e
 // commands that errors suggest carry only the flags a test gives.
 func (e *env) run(t *testing.T, args ...string) (string, string, error) {
 	t.Helper()
+	t.Setenv("PVECTL_CONFIG", e.configPath)
+	return execute(args...)
+}
+
+// execute is run with the environment as it is. Unlike run, it can be called
+// from several goroutines of a test at once.
+func execute(args ...string) (string, string, error) {
 	var stdout, stderr bytes.Buffer
 	root := cmd.NewRootCmd(&cliopt.Factory{}, cmd.DefaultRegistry())
 	root.SetOut(&stdout)
 	root.SetErr(&stderr)
-	t.Setenv("PVECTL_CONFIG", e.configPath)
 	root.SetArgs(args)
 	err := root.Execute()
 	return stdout.String(), stderr.String(), err
