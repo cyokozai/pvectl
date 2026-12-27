@@ -106,6 +106,20 @@ type Unstructured struct {
 	Dir string `yaml:"-"`
 }
 
+// InvalidSpecError is a spec that does not fit its kind. Err may quote
+// values, and its line numbers count in the re-encoded spec, not in the
+// file.
+type InvalidSpecError struct {
+	Source, Kind string
+	Err          error
+}
+
+func (e *InvalidSpecError) Error() string {
+	return fmt.Sprintf("%s: invalid spec for %s: %v", e.Source, e.Kind, e.Err)
+}
+
+func (e *InvalidSpecError) Unwrap() error { return e.Err }
+
 // DecodeSpec decodes the raw spec into the given typed struct.
 // Unknown fields are rejected so manifest typos fail fast.
 func (u *Unstructured) DecodeSpec(into any) error {
@@ -119,7 +133,7 @@ func (u *Unstructured) DecodeSpec(into any) error {
 	dec := yaml.NewDecoder(bytes.NewReader(raw))
 	dec.KnownFields(true)
 	if err := dec.Decode(into); err != nil {
-		return fmt.Errorf("%s: invalid spec for %s: %w", u.Source, u.Kind, err)
+		return &InvalidSpecError{Source: u.Source, Kind: u.Kind, Err: err}
 	}
 	return nil
 }

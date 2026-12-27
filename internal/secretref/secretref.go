@@ -29,6 +29,7 @@ const (
 var ErrUnresolved = errors.New("secret reference could not be resolved")
 
 // Validate checks the syntax of a reference without reading anything.
+// Text that is no reference is not quoted: it can be the secret itself.
 func Validate(ref string) error {
 	switch {
 	case strings.HasPrefix(ref, EnvPrefix):
@@ -42,7 +43,7 @@ func Validate(ref string) error {
 		}
 		return nil
 	default:
-		return fmt.Errorf("%q is not a secret reference (expected env:VARIABLE or file:/path/to/file)", ref)
+		return errors.New("is not a secret reference (expected env:VARIABLE or file:/path/to/file)")
 	}
 }
 

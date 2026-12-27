@@ -24,12 +24,9 @@ import (
 //	  finally   → converge the power state to spec.runStrategy
 func (h *Handler) Apply(ctx context.Context, c api.Client, obj *runtime.Unstructured, opts resource.ApplyOptions) (*resource.ApplyResult, error) {
 	name := obj.Metadata.Name
-	spec, err := decodeSpec(obj)
+	spec, err := readSpec(obj, validateSpec)
 	if err != nil {
 		return nil, err
-	}
-	if err := validateSpec(name, spec); err != nil {
-		return nil, fmt.Errorf("%s: %w", obj.Source, err)
 	}
 
 	if opts.DryRun == resource.DryRunClient {
@@ -342,12 +339,9 @@ func (h *Handler) resolveRef(ctx context.Context, c api.Client, name string, spe
 // manifest, without writing anything.
 func (h *Handler) Diff(ctx context.Context, c api.Client, obj *runtime.Unstructured) (*diff.Result, error) {
 	name := obj.Metadata.Name
-	spec, err := decodeSpec(obj)
+	spec, err := readSpec(obj, validateSpec)
 	if err != nil {
 		return nil, err
-	}
-	if err := validateSpec(name, spec); err != nil {
-		return nil, fmt.Errorf("%s: %w", obj.Source, err)
 	}
 
 	desired := desiredParams(name, spec)

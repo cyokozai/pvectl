@@ -36,12 +36,9 @@ unchanged manifest is a no-op. Every Proxmox task is awaited.`,
 			if err != nil {
 				return err
 			}
-			objs, err := runtime.DecodeFiles(filenames)
+			objs, err := decodeManifests(filenames)
 			if err != nil {
 				return err
-			}
-			if len(objs) == 0 {
-				return errors.New("no objects found in the given files")
 			}
 
 			var client api.Client
@@ -71,6 +68,18 @@ unchanged manifest is a no-op. Every Proxmox task is awaited.`,
 		`"client" validates locally without contacting the server; "server" reads live state and reports the would-be action without writing`)
 	_ = cmd.MarkFlagRequired("filename")
 	return cmd
+}
+
+// decodeManifests reads the documents given to apply -f and delete -f.
+func decodeManifests(filenames []string) ([]*runtime.Unstructured, error) {
+	objs, err := runtime.DecodeFiles(filenames)
+	if err != nil {
+		return nil, err
+	}
+	if len(objs) == 0 {
+		return nil, errors.New("no objects found in the given files")
+	}
+	return objs, nil
 }
 
 func applyOne(cmd *cobra.Command, f *cliopt.Factory, reg *resource.Registry, client api.Client, obj *runtime.Unstructured, opts resource.ApplyOptions) error {

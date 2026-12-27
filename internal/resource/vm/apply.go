@@ -23,16 +23,13 @@ import (
 //	  finally   → converge the power state to spec.runStrategy
 func (h *Handler) Apply(ctx context.Context, c api.Client, obj *runtime.Unstructured, opts resource.ApplyOptions) (*resource.ApplyResult, error) {
 	name := obj.Metadata.Name
-	spec, err := decodeSpec(obj)
-	if err != nil {
-		return nil, err
-	}
 	validate := validateSpec
 	if opts.DryRun == resource.DryRunClient {
 		validate = validateUnknown
 	}
-	if err := validate(name, spec); err != nil {
-		return nil, fmt.Errorf("%s: %w", obj.Source, err)
+	spec, err := readSpec(obj, validate)
+	if err != nil {
+		return nil, err
 	}
 
 	warnings, err := resolveSecrets(spec, opts.DryRun)
@@ -531,12 +528,9 @@ func rebuildDiskValue(cur diskValue, des diskValue) (string, bool) {
 // manifest, without writing anything.
 func (h *Handler) Diff(ctx context.Context, c api.Client, obj *runtime.Unstructured) (*diff.Result, error) {
 	name := obj.Metadata.Name
-	spec, err := decodeSpec(obj)
+	spec, err := readSpec(obj, validateSpec)
 	if err != nil {
 		return nil, err
-	}
-	if err := validateSpec(name, spec); err != nil {
-		return nil, fmt.Errorf("%s: %w", obj.Source, err)
 	}
 	if _, err := resolveSSHKeys(spec, obj.Dir, resource.DryRunNone); err != nil {
 		return nil, fmt.Errorf("%s: virtualmachine %q: %w", obj.Source, name, err)

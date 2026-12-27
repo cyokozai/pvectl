@@ -3,8 +3,11 @@ package cmd
 import (
 	"errors"
 	"fmt"
+	"io"
+	"strings"
 
 	"github.com/spf13/cobra"
+	"gopkg.in/yaml.v3"
 
 	"github.com/cyokozai/pvectl/internal/cliopt"
 	"github.com/cyokozai/pvectl/internal/config"
@@ -20,8 +23,9 @@ func newDeleteCmd(f *cliopt.Factory, reg *resource.Registry) *cobra.Command {
 		Long: "Delete resources by name, vmid, or manifest.\n\n" + vmidOnlyHelp + `
 
 With -f, metadata.name is always a name. If the manifest has a spec.vmid,
-only the guest that has both is deleted. Nothing is deleted unless every
-manifest and every argument matches one guest.`,
+only the guest that has both is deleted. A manifest with an unknown field
+or an invalid value is refused, as apply does. Nothing is deleted unless
+every manifest and every argument matches one guest.`,
 		Example: `  pvectl delete vm web-server
   pvectl delete vm 120
   pvectl delete -f vm.yaml`,
@@ -31,7 +35,7 @@ manifest and every argument matches one guest.`,
 			case len(filenames) > 0 && len(args) > 0:
 				return errors.New("use either -f or TYPE NAME|VMID, not both")
 			case len(filenames) > 0:
-				objs, err := runtime.DecodeFiles(filenames)
+				objs, err := decodeManifests(filenames)
 				if err != nil {
 					return err
 				}
@@ -68,8 +72,9 @@ manifest and every argument matches one guest.`,
 	return cmd
 }
 
-// deleteTarget reads which guest a manifest names. Of the spec only vmid
-// is checked: a delete does not use the rest.
+// deleteTarget reads which guest a manifest names. The whole spec is
+// checked as apply does, although a delete uses only vmid: with a
+// misspelled spec.vmid, the name alone could pick another guest.
 func deleteTarget(reg *resource.Registry, obj *runtime.Unstructured) (guestTarget, error) {
 	h, err := reg.ForObject(obj)
 	if err != nil {
@@ -88,7 +93,35 @@ func deleteTarget(reg *resource.Registry, obj *runtime.Unstructured) (guestTarge
 	if err := obj.Spec.Decode(&spec); err != nil {
 		return guestTarget{}, fmt.Errorf("%s: spec.vmid cannot be read: %w", obj.Source, config.WithoutValues(err))
 	}
+	if err := validateManifest(deleter, obj); err != nil {
+		return guestTarget{}, err
+	}
 	return guestTarget{h: deleter, arg: resource.GuestDeclared(obj.Metadata.Name, spec.VMID), act: deleter.Delete}, nil
+}
+
+// validateManifest is the kind's own check, with an error that quotes no
+// value of a spec that does not decode.
+func validateManifest(v resource.ManifestValidator, obj *runtime.Unstructured) error {
+	err := v.ValidateManifest(obj)
+	invalid, ok := errors.AsType[*runtime.InvalidSpecError](err)
+	if !ok {
+		return err
+	}
+	problem := invalid.Err
+	if errors.Is(problem, io.EOF) {
+		return fmt.Errorf("%s: invalid spec for %s: the spec is empty", invalid.Source, invalid.Kind)
+	}
+	if typeErr, ok := errors.AsType[*yaml.TypeError](problem); ok {
+		// The lines are not those of the file.
+		unnumbered := &yaml.TypeError{}
+		for _, e := range typeErr.Errors {
+			_, detail, _ := strings.Cut(e, ": ")
+			unnumbered.Errors = append(unnumbered.Errors, detail)
+		}
+		problem = unnumbered
+	}
+	return fmt.Errorf("%s: invalid spec for %s: %w (for details, run apply --dry-run=client on it)",
+		invalid.Source, invalid.Kind, config.WithoutValues(problem))
 }
 
 // asDeleter narrows a handler to the optional delete capability.

@@ -227,15 +227,23 @@ func parse(data []byte) (*Config, error) {
 // WithoutValues describes a yaml.v3 error by its kind and line. Of the
 // library's messages only syntax errors ("yaml: line N: ...") are passed
 // on, as they are fixed texts; the others may quote a value, a key or an
-// anchor name.
+// anchor name. The name of an unknown field, which only a strict decoder
+// reports, is kept: without it a misspelling cannot be found.
 func WithoutValues(err error) error {
 	var typeErr *yaml.TypeError
 	if errors.As(err, &typeErr) {
 		var problems []string
 		for _, e := range typeErr.Errors {
 			problem := "a value has the wrong type"
-			if _, detail, _ := strings.Cut(e, ": "); strings.HasPrefix(detail, "mapping key ") {
+			detail := e
+			if _, rest, found := strings.Cut(e, ": "); found && strings.HasPrefix(e, "line ") {
+				detail = rest
+			}
+			if strings.HasPrefix(detail, "mapping key ") {
 				problem = "a key is written twice"
+			} else if field, ok := strings.CutPrefix(detail, "field "); ok {
+				field, _, _ = strings.Cut(field, " not found in type ")
+				problem = fmt.Sprintf("unknown field %q", field)
 			}
 			var line int
 			if _, scanErr := fmt.Sscanf(e, "line %d:", &line); scanErr == nil {

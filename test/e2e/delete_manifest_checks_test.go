@@ -19,7 +19,8 @@ func TestDeleteManifestRefusesWhatApplyRefuses(t *testing.T) {
 		for _, tc := range []struct{ name, doc, want string }{
 			{"misspelled vmid", valid + "  vmdi: 904\n", `unknown field "vmdi"`},
 			{"unknown nested field", valid + "  networks:\n    - name: net0\n      bridge: vmbr0\n      vlan: 5\n", `unknown field "vlan"`},
-			{"missing required field", strings.Replace(valid, "  targetNode: pve1\n", "", 1), "spec.targetNode is required"},
+			{"missing required field", strings.Replace(valid, "targetNode: pve1", "startOnBoot: true", 1), "spec.targetNode is required"},
+			{"empty spec", valid[:strings.Index(valid, "spec:")] + "spec:\n", "the spec is empty"},
 			{"wrong type", valid + "  startOnBoot: sometimes\n", "a value has the wrong type"},
 			{"vmid out of range", guestDoc(g, "web", "99"), "spec.vmid must be >= 100, got 99"},
 			{"vmid 0 is not the same as none", guestDoc(g, "web", "0"), "spec.vmid must be >= 100, got 0"},

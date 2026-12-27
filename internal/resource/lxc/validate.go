@@ -88,6 +88,7 @@ func validateForCreate(name string, spec *Spec) error {
 }
 
 // osTemplateErrors checks the two exclusive osTemplate forms (ADR-010 §4).
+// It does not quote the URL, which can hold a password.
 func osTemplateErrors(t OSTemplate) []string {
 	var errs []string
 	switch {
@@ -108,9 +109,9 @@ func osTemplateErrors(t OSTemplate) []string {
 		}
 	default:
 		if u, err := url.Parse(t.URL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			errs = append(errs, fmt.Sprintf("spec.osTemplate.url %q must be an http or https URL", t.URL))
+			errs = append(errs, "spec.osTemplate.url must be an http or https URL")
 		} else if base := path.Base(u.Path); base == "/" || base == "." || strings.HasSuffix(u.Path, "/") {
-			errs = append(errs, fmt.Sprintf("spec.osTemplate.url %q must end in a file name", t.URL))
+			errs = append(errs, "spec.osTemplate.url must end in a file name")
 		}
 		if t.SHA256 == "" {
 			errs = append(errs, "spec.osTemplate.sha256 is required with url")
