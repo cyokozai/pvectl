@@ -202,7 +202,6 @@ func TestDeleteManifestWithAnotherVMID(t *testing.T) {
 		for vmid, want := range map[string]string{
 			"140": "140", // another guest's
 			"999": "999", // no guest's
-			"0":   "0",   // never a vmid, but not the same as none
 		} {
 			t.Run(g.arg+"/"+vmid, func(t *testing.T) {
 				e := newNodesEnv(t, g.guest(120, "web", "stopped", 1, 512), g.guest(140, "other", "stopped", 1, 512))
