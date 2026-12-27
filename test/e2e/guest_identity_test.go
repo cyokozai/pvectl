@@ -229,6 +229,8 @@ func TestFirstGuestChangedDuringTheLookups(t *testing.T) {
 	}
 }
 
+var rxDescribesA = regexp.MustCompile(`(?m)^Name:\s+a$`)
+
 // describe shows no guest that took the vmid of a later argument while
 // it was at work on the earlier ones.
 func TestDescribeLaterGuestChangedMeanwhile(t *testing.T) {
@@ -242,7 +244,7 @@ func TestDescribeLaterGuestChangedMeanwhile(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), "vmid 130 is no longer") {
 				t.Errorf("error = %v, want vmid 130 refused", err)
 			}
-			if !strings.Contains(stdout, "a") || strings.Contains(stdout, "other") {
+			if !rxDescribesA.MatchString(stdout) || strings.Contains(stdout, "other") {
 				t.Errorf("stdout = %q, want guest a and not the guest named other", stdout)
 			}
 		})
