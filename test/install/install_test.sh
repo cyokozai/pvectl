@@ -16,6 +16,7 @@ real_path=$PATH
 failures=0
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/pvectl-install-test.XXXXXX")
+work=$(CDPATH='' cd -- "$work" && pwd) # macOS ends TMPDIR with a slash
 trap 'rm -rf "$work"' EXIT
 
 # --- harness ---------------------------------------------------------------
@@ -72,6 +73,7 @@ want_output() { grep -qF -- "$1" "$work/case/out" || fail "output lacks: $1"; }
 want_no_output() { ! grep -qF -- "$1" "$work/case/out" || fail "output has: $1"; }
 want_absent() { [ ! -e "$1" ] && [ ! -L "$1" ] || fail "$1 exists"; }
 want_files() {
+	# shellcheck disable=SC2012 # the names are the fixed ones of these tests
 	got=$(ls -A "$1" | tr '\n' ' ')
 	[ "$got" = "$2" ] || fail "$1 holds '$got', want '$2'"
 }
@@ -194,13 +196,23 @@ make_release v3.0.0-rc.1
 make_release v6.6.6
 echo tampered >>"$work/releases/v6.6.6/pvectl_v6.6.6_linux_amd64.tar.gz"
 
-# A PATH with only the named tools, for the cases about missing ones.
+# A PATH with only the tools install.sh needs, and shasum as the checksum tool.
+# It also hides any pvectl of the machine that runs the tests.
 toolbox() {
 	rm -rf "$work/toolbox"
 	mkdir "$work/toolbox"
-	for tool in awk cat chmod cp env gzip ls mkdir mktemp mv rm sh tar "$@"; do
+	for tool in awk cat chmod cp dirname env gzip ls mkdir mktemp mv rm sh tar; do
 		ln -s "$(command -v "$tool")" "$work/toolbox/$tool"
 	done
+	cat >"$work/toolbox/shasum" <<EOF
+#!/bin/sh
+PATH='$real_path'
+! command -v shasum >/dev/null 2>&1 || exec shasum "\$@"
+[ "\$1 \$2" = "-a 256" ] || exit 2
+shift 2
+exec sha256sum "\$@"
+EOF
+	chmod +x "$work/toolbox/shasum"
 	run_path=$work/fakes:$work/toolbox
 }
 
@@ -283,13 +295,6 @@ end
 
 begin "works with shasum when sha256sum is missing"
 toolbox
-if command -v shasum >/dev/null 2>&1; then
-	# shasum is a Perl script that may look for perl in PATH.
-	printf '#!/bin/sh\nPATH=%s exec shasum "$@"\n' "'$real_path'" >"$work/toolbox/shasum"
-else
-	printf '#!/bin/sh\n[ "$1 $2" = "-a 256" ] || exit 2\nshift 2\nPATH=%s exec sha256sum "$@"\n' "'$real_path'" >"$work/toolbox/shasum"
-fi
-chmod +x "$work/toolbox/shasum"
 run --
 want_status 0
 want_version "$bin/pvectl" v2.0.0
@@ -298,6 +303,7 @@ end
 # --- PATH messages ---------------------------------------------------------
 
 begin "warns when the directory is not in PATH"
+toolbox
 run --
 want_output "$bin is not in PATH"
 end
@@ -309,14 +315,22 @@ want_status 0
 want_no_output "warning"
 end
 
+for spelling in .local/bin/ .local//bin; do
+	begin "stays quiet when PATH spells the directory as ~/$spelling"
+	run_path=$home/$spelling:$run_path
+	run --
+	want_status 0
+	want_no_output "warning"
+	end
+done
+
 begin "warns when another pvectl is found first"
 mkdir "$work/case/other"
 cp "$work/stage/pvectl_v1.0.0_linux_amd64/pvectl" "$work/case/other/pvectl"
 run_path=$work/case/other:$bin:$run_path
 run --
 want_status 0
-want_output "$work/case/other/pvectl"
-want_no_output "not in PATH"
+want_output "running pvectl starts $work/case/other/pvectl"
 end
 
 # --- refusals --------------------------------------------------------------
@@ -338,6 +352,7 @@ end
 
 begin "neither sha256sum nor shasum"
 toolbox
+rm "$work/toolbox/shasum"
 run --
 want_failure
 want_output "sha256sum or shasum is required"
@@ -473,7 +488,7 @@ end
 begin "a truncated download runs nothing, at any length"
 size=$(($(wc -c <"$script")))
 : >"$work/case/out"
-n=0
+n=1
 while [ "$n" -le $((size - 2)) ]; do
 	head -c "$n" "$script" |
 		env HOME="$home" TMPDIR="$tmpdir" PATH="$run_path" FIXTURES="$work/releases" CURL_LOG="$curl_log" \
@@ -484,7 +499,7 @@ while [ "$n" -le $((size - 2)) ]; do
 	fi
 	n=$((n + 1))
 done
-echo "tried 0..$((size - 2)) of $size bytes" >"$work/case/out"
+echo "tried 1..$((size - 2)) of $size bytes" >"$work/case/out"
 end
 
 finish

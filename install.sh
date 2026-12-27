@@ -163,13 +163,13 @@ main() {
 	mv -f "$new" "$dir/pvectl"
 	note "installed pvectl $version to $dir/pvectl"
 
-	case ":$PATH:" in
-	*":$dir:"*) ;;
-	*) warn "$dir is not in PATH; add it in your shell configuration" ;;
-	esac
+	# Compare resolved directories: PATH may spell one with // or a trailing /.
 	found=$(command -v pvectl || true)
-	[ -z "$found" ] || [ "$found" = "$dir/pvectl" ] ||
-		warn "running pvectl starts $found, not the one just installed"
+	if [ -z "$found" ]; then
+		warn "$dir is not in PATH; add it in your shell configuration"
+	elif [ "$(CDPATH='' cd -- "$(dirname -- "$found")" && pwd)" != "$dir" ]; then
+		warn "running pvectl starts $found, not $dir/pvectl; check the order of PATH"
+	fi
 }
 
 # The braces make a truncated download a syntax error instead of a partial run.
