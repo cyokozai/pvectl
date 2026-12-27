@@ -43,6 +43,10 @@ var misplaced = []string{
 	"!!int SECRETVALUE",
 	"!!binary SECRETVALUE",
 	`"\SECRETVALUE"`,
+	`"SECRETVALUE"`,
+	"'987654321'",
+	"98765432109876543210",
+	`""`,
 }
 
 // Together the manifests of a kind have every field of its spec; two are
@@ -162,7 +166,8 @@ type mutation struct {
 }
 
 // mutations replaces every value in doc, whole blocks included, by every
-// form of a misplaced secret.
+// form of a misplaced secret, and every mapping by one that has a key with
+// no value, as an empty template variable leaves it.
 func mutations(t *testing.T, doc string) []mutation {
 	t.Helper()
 	const placeholder = "PLACEHOLDER"
@@ -180,7 +185,14 @@ func mutations(t *testing.T, doc string) []mutation {
 			t.Fatal(err)
 		}
 		before, after, _ := strings.Cut(string(data), placeholder)
-		for _, form := range misplaced {
+		forms := misplaced
+		if n.Kind == yaml.MappingNode {
+			for i := 0; i < len(n.Content); i += 2 {
+				key := n.Content[i].Value
+				forms = append(forms[:len(forms):len(forms)], "{"+key+": }", "{"+key+", SECRETVALUE: 1}")
+			}
+		}
+		for _, form := range forms {
 			out = append(out, mutation{path: path, form: form, doc: before + form + after, line: strings.Count(before, "\n") + 1})
 		}
 	})
@@ -284,10 +296,9 @@ func TestManifestErrorsQuoteNoValue(t *testing.T) {
 	}
 }
 
-// The same for the config file. The names a user gave to its entries are
-// shown, as they say which entry is meant.
+// The same for the config file. An error names the entry that it is about,
+// but not the others: a secret can stand where one of their names belongs.
 func TestConfigErrorsQuoteNoValue(t *testing.T) {
-	rxName := regexp.MustCompile(`\]\.name$`)
 	e := newNodesEnv(t)
 	refused := 0
 	report := reportOnce(t)
@@ -299,9 +310,7 @@ func TestConfigErrorsQuoteNoValue(t *testing.T) {
 		if m.form == "" && err != nil {
 			t.Fatalf("the config is refused without a mistake: %v", err)
 		}
-		var text string
-		isText := yaml.Unmarshal([]byte(m.form), &text) == nil
-		if err == nil || rxName.MatchString(m.path) && isText {
+		if err == nil {
 			continue
 		}
 		refused++

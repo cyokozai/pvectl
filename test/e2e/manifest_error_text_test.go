@@ -43,6 +43,14 @@ func TestManifestErrorsSayWhereAndWhat(t *testing.T) {
 				fmt.Sprintf("line %d: metadata.labels.a must be a single text value", headEnd+3)},
 			{"document", "hunter2\n",
 				fmt.Sprintf("line %d: the document must be a mapping with the fields apiVersion, kind, metadata, spec, status", strings.Count(first, "\n")+1)},
+			{"no value in flow style", valid + "  networks: [{name: net0, tag: }]\n",
+				fmt.Sprintf("line %d: spec.networks[0].tag has no value; it must be a whole number, like 2", end+1)},
+			{"no value and another mistake", valid + "  networks: [{name: net0, tag}]\n  startOnBoot: hunter2\n",
+				fmt.Sprintf("2 mistakes:\n  line %d: spec.networks[0].tag has no value; it must be a whole number, like 2\n  line %d: spec.startOnBoot must be true or false", end+1, end+2)},
+			{"quoted vmid", strings.Replace(valid, "spec:\n", "spec:\n  vmid: \"200\"\n", 1),
+				fmt.Sprintf("line %d: spec.vmid must be a whole number, like 2, without quotes", strings.Count(first+valid[:strings.Index(valid, "spec:")], "\n")+2)},
+			{"quoted boolean", valid + "  startOnBoot: 'true'\n",
+				fmt.Sprintf("line %d: spec.startOnBoot must be true or false, without quotes", end+1)},
 			{"alias in the spec", valid + "  description: &d hunter2\n  startOnBoot: *d\n",
 				fmt.Sprintf("line %d: spec.startOnBoot must be true or false", end+2)},
 			{"alias of an anchor outside the spec", strings.Replace(valid, "metadata:\n", "metadata:\n  labels: {a: &hunter2 x}\n", 1) + "  description: *hunter2\n",
@@ -62,6 +70,9 @@ func TestManifestErrorsSayWhereAndWhat(t *testing.T) {
 					}
 					if strings.Contains(output, "hunter2") {
 						t.Errorf("error = %s, want one that does not quote the value", output)
+					}
+					if strings.Contains(output, "yaml:") {
+						t.Errorf("error = %s, want one without the library's heading", output)
 					}
 				})
 			}
@@ -115,7 +126,7 @@ func TestManifestWithAnEmptySpec(t *testing.T) {
 }
 
 // The checks of the config file say which entry and field is wrong, and
-// which names could be meant.
+// what belongs there.
 func TestConfigErrorsSayWhereAndWhat(t *testing.T) {
 	for _, tc := range []struct{ old, new, want string }{
 		{"apiVersion: v1", "apiVersion: hunter2", `unsupported apiVersion (expected "v1")`},
@@ -124,9 +135,9 @@ func TestConfigErrorsSayWhereAndWhat(t *testing.T) {
 			`node "a": invalid server URL (expected one like https://pve.example.com:8006)`},
 		{`server: "https:`, `server: "hunter2:`,
 			`node "a": server URL scheme must be http or https (expected a URL like https://pve.example.com:8006)`},
-		{"{user: a,", "{user: a@pam!x=hunter2,", `context "a": user not found (defined: "a", "b")`},
-		{"{user: a, node: a}", "{user: a, node: hunter2}", `context "a": node not found (defined: "a")`},
-		{"current-context: a", "current-context: hunter2", `current-context: context not found (defined: "a")`},
+		{"{user: a,", "{user: a@pam!x=hunter2,", `context "a": user not found; its user must be the name of an entry in users`},
+		{"{user: a, node: a}", "{user: a, node: hunter2}", `context "a": node not found; its node must be the name of an entry in nodes`},
+		{"current-context: a", "current-context: hunter2", "current-context: context not found; it must be the name of an entry in contexts"},
 	} {
 		t.Run(tc.want, func(t *testing.T) {
 			if !strings.Contains(fullConfig, tc.old) {
@@ -141,5 +152,32 @@ func TestConfigErrorsSayWhereAndWhat(t *testing.T) {
 				t.Errorf("error = %v\nwant    %s", err, tc.want)
 			}
 		})
+	}
+}
+
+// A syntax error without a line, as yaml.v3 leaves those of the first line
+// and of the encoding, still says what is wrong.
+func TestSyntaxErrorsWithoutALineSayWhat(t *testing.T) {
+	for _, tc := range []struct{ name, doc, want string }{
+		{"missing comma", `{"apiVersion": "pve.io/v1alpha1" "kind": "SECRETVALUE"}`, "did not find expected ',' or '}'"},
+		{"two keys on one line", "apiVersion: pve.io/v1alpha1 kind: SECRETVALUE\n", "mapping values are not allowed in this context"},
+		{"Shift_JIS", "# \x90\xdd\x92\xe8\nkind: SECRETVALUE\n", "invalid leading UTF-8 octet"},
+		{"CR line ends", "kind: VirtualMachine\r\rmetadata: {name: *SECRETVALUE}\r", "line 3: a value that starts with *"},
+	} {
+		for _, verb := range []string{"apply --dry-run=client", "diff", "delete", "config"} {
+			t.Run(tc.name+"/"+verb, func(t *testing.T) {
+				e := newNodesEnv(t)
+				path := writeDocs(t, tc.doc)
+				args := append(strings.Fields(verb), "-f", path)
+				if verb == "config" {
+					e.configPath, args = path, []string{"config", "current-context"}
+				}
+				_, stderr, err := e.run(t, args...)
+				output := stderr + fmt.Sprint(err)
+				if err == nil || !strings.Contains(output, tc.want) || strings.Contains(output, "SECRETVALUE") {
+					t.Errorf("error = %s\nwant    ... %s, without the value", output, tc.want)
+				}
+			})
+		}
 	}
 }

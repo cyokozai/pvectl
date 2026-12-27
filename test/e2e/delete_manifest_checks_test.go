@@ -1,11 +1,14 @@
 package e2e
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/cyokozai/pvectl/internal/cmd"
 )
 
 // secretBlocks holds, per kind, where its spec takes login secrets.
@@ -174,6 +177,11 @@ func TestManifestWithAnEmptyVMID(t *testing.T) {
 	for _, g := range guestTypes {
 		for name, doc := range map[string]string{
 			"nothing": creatableDoc(g, "web", " "),
+			"quotes":  creatableDoc(g, "web", `""`),
+			"single":  creatableDoc(g, "web", "''"),
+			"json":    fmt.Sprintf(`{"apiVersion": "pve.io/v1alpha1", "kind": %q, "metadata": {"name": "web"}, "spec": {"vmid": ""}}`, kindNames[g.arg]),
+			"merge":   strings.Replace(creatableDoc(g, "web", ""), "spec:\n", "spec:\n  <<: {vmid: }\n", 1),
+			"another": creatableDoc(g, "web", `""`) + "  startOnBoot: x\n",
 			"tilde":   creatableDoc(g, "web", "~"),
 			"null":    creatableDoc(g, "web", "null"),
 			"alias":   strings.Replace(creatableDoc(g, "web", "*empty"), "spec:\n", "spec:\n  pool: &empty\n", 1),
@@ -196,6 +204,76 @@ func TestManifestWithAnEmptyVMID(t *testing.T) {
 						t.Errorf("requests = %q, want none", got)
 					}
 				})
+			}
+		}
+	}
+}
+
+// setStdin makes the file at path the standard input of this test. pvectl
+// holds on to the os.Stdin of its start, so that one is changed in place.
+func setStdin(t *testing.T, path string) {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	was := *os.Stdin
+	*os.Stdin = *f
+	t.Cleanup(func() {
+		*os.Stdin = was
+		_ = f.Close()
+	})
+}
+
+// However the manifests are given, one with an empty vmid is refused: apply
+// goes on with the others, diff stops there and delete does nothing.
+func TestEmptyVMIDAmongOtherManifests(t *testing.T) {
+	for _, g := range guestTypes {
+		for _, empty := range []string{" ", `""`} {
+			first, bad, last := creatableDoc(g, "db", "905"), creatableDoc(g, "web", empty), creatableDoc(g, "app", "907")
+			for _, input := range []string{"documents", "directory", "stdin"} {
+				for _, tc := range []struct {
+					verb, stdout string
+					code         int
+				}{
+					{"apply", g.id + "/db unchanged\n" + g.id + "/app unchanged\n", 1},
+					{"apply --dry-run=server", g.id + "/db unchanged (server dry run)\n" + g.id + "/app unchanged (server dry run)\n", 1},
+					{"diff", "", 2},
+					{"delete", "", 0}, // the plain error, which exits with 1
+				} {
+					t.Run(strings.Join([]string{g.arg, empty, input, tc.verb}, "/"), func(t *testing.T) {
+						e := newNodesEnv(t, g.guest(903, "web", "stopped", 1, 512), g.guest(905, "db", "stopped", 1, 512), g.guest(907, "app", "stopped", 1, 512))
+						path := writeDocs(t, first, bad, last)
+						source := path + "[1]"
+						switch input {
+						case "directory":
+							path = t.TempDir()
+							for name, doc := range map[string]string{"1.yaml": first, "2.yaml": bad, "3.yaml": last} {
+								if err := os.WriteFile(filepath.Join(path, name), []byte(doc), 0600); err != nil {
+									t.Fatal(err)
+								}
+							}
+							source = filepath.Join(path, "2.yaml")
+						case "stdin":
+							setStdin(t, path)
+							path, source = "-", "stdin[1]"
+						}
+						words := strings.Fields(tc.verb)
+						stdout, stderr, err := e.run(t, append(words, "-f", path)...)
+						if stdout != tc.stdout {
+							t.Errorf("stdout = %q, want %q", stdout, tc.stdout)
+						}
+						want := source + ": spec.vmid has no value; fill it in, or remove the line to " + words[0] + " by metadata.name alone"
+						if got := fmt.Sprint(stderr, err); !strings.Contains(got, want) {
+							t.Errorf("error = %s\nwant    %s", got, want)
+						}
+						var exit *cmd.ExitError
+						if errors.As(err, &exit) != (tc.code != 0) || exit != nil && exit.Code != tc.code {
+							t.Errorf("error = %#v, want exit code %d", err, tc.code)
+						}
+						assertNoWrites(t, e)
+					})
+				}
 			}
 		}
 	}
