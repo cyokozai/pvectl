@@ -119,13 +119,19 @@ jobs:
           done
           ls -l dist/archives
 
+      # Unversioned name on purpose: releases/latest/download/install.sh is
+      # the URL users pipe into sh. The script reads the version back out of
+      # the archive names in SHA256SUMS, so those names are its interface.
+      - name: add the install script
+        run: install -m 0644 install.sh dist/archives/
+
       - name: generate SHA256SUMS
         run: |
           cd dist/archives
           # Bare filenames, no leading path: a user who downloaded one
           # archive next to SHA256SUMS can check it with
           # `sha256sum --ignore-missing -c SHA256SUMS`.
-          sha256sum -- *.tar.gz > SHA256SUMS
+          sha256sum -- *.tar.gz install.sh > SHA256SUMS
           sha256sum -c SHA256SUMS
           cat SHA256SUMS
 
@@ -145,4 +151,4 @@ jobs:
             *-*) args+=(--prerelease) ;;
           esac
           gh release create "$tag" "${args[@]}" \
-            dist/archives/*.tar.gz dist/archives/SHA256SUMS
+            dist/archives/*.tar.gz dist/archives/install.sh dist/archives/SHA256SUMS
