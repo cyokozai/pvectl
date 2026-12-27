@@ -20,7 +20,8 @@ pvectl start ct 201          # vmid で指す
 pvectl delete ct web-01
 ```
 
-数字だけの引数はまず vmid として引き、その vmid のコンテナが無いときだけ名前として引く
+数字だけの引数は vmid として引く。その vmid のコンテナが無いときに名前として引き直すのは
+`get` と `describe` だけである
 （[README.jp.md](README.jp.md#4-動詞)）。
 
 `delete` は動いているコンテナを消さない（先に止めるよう案内するエラーで終わる）。

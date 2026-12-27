@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 
@@ -209,7 +210,10 @@ func (h *Handler) Delete(ctx context.Context, c api.Client, g *resource.Guest) e
 		return err
 	}
 	if status == "running" {
-		return fmt.Errorf("virtualmachine %s is running — stop it first (pvectl stop vm %d)", g, g.VMID)
+		return &resource.SuggestionError{
+			Problem: fmt.Sprintf("virtualmachine %s is running — stop it first", g),
+			Args:    []string{"stop", resource.VirtualMachine.Arg, strconv.Itoa(g.VMID)},
+		}
 	}
 	return c.DeleteGuest(ctx, ref)
 }

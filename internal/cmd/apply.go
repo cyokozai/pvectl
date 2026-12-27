@@ -84,7 +84,7 @@ func applyOne(cmd *cobra.Command, f *cliopt.Factory, reg *resource.Registry, cli
 	}
 	res, err := applier.Apply(cmd.Context(), client, obj, opts)
 	if err != nil {
-		return err
+		return withGlobalArgs(f, err)
 	}
 	logPlan(f.Logger(), resourceID(h, obj.Metadata.Name), string(res.Action), res.Diff)
 	for _, w := range res.Warnings {

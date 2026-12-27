@@ -23,7 +23,7 @@ TYPE picks the kind of guest, and NAME is looked up among guests of that
 kind only: a VM and an LXC container may share a name, and a guest of
 another kind is refused with the TYPE that reaches it.
 
-` + vmidHelp + `
+` + vmidOnlyHelp + `
 
 LXC containers migrate only while stopped: --online is rejected for them,
 and a running container must be stopped with "pvectl stop" first.
@@ -46,15 +46,15 @@ one-off operation, so it leaves no trace in any manifest.`,
 				return err
 			}
 
-			run := guestCommand{verb: "migrate", tail: " --to " + target}
+			run := guestCommand{f: f, verb: "migrate", tail: []string{"--to", target}}
 			if online {
-				run.vmTail = " --online"
+				run.vmTail = []string{"--online"}
 			}
 			client, err := f.Client(cmd.Context())
 			if err != nil {
 				return err
 			}
-			guest, err := findGuest(cmd.Context(), client, reg, gh.GuestKind(), resource.ParseGuestArg(args[1]),
+			guest, err := findGuest(cmd.Context(), client, reg, gh.GuestKind(), resource.ParseGuestArg(args[1], resource.NumberOnly),
 				run)
 			if err != nil {
 				return err
@@ -65,7 +65,7 @@ one-off operation, so it leaves no trace in any manifest.`,
 				return nil
 			}
 			if ref.Type == "lxc" {
-				if err := checkContainerMigratable(guest, online); err != nil {
+				if err := checkContainerMigratable(f, guest, online); err != nil {
 					return err
 				}
 			}
@@ -91,8 +91,9 @@ one-off operation, so it leaves no trace in any manifest.`,
 // for an explicit stop instead. The hint names one TYPE ("lxc"), not
 // whatever alias the user typed. guest is the row the argument resolved
 // to, so its status is as fresh as the resolution.
-func checkContainerMigratable(guest *resource.Guest, online bool) error {
-	stopHint := fmt.Sprintf("stop it first with `pvectl stop %s %d`, then migrate it offline", resource.LinuxContainer.Arg, guest.VMID)
+func checkContainerMigratable(f *cliopt.Factory, guest *resource.Guest, online bool) error {
+	stopHint := fmt.Sprintf("stop it first with `%s`, then migrate it offline",
+		guestCommand{f: f, verb: "stop"}.with(resource.LinuxContainer, guest.VMID))
 	if online {
 		return fmt.Errorf("%s is an LXC container and cannot be live-migrated (--online); %s", guest, stopHint)
 	}

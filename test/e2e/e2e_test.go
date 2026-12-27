@@ -61,13 +61,16 @@ current-context: e2e
 }
 
 // run executes one pvectl invocation and returns stdout, stderr, error.
+// The config comes from the environment, as in a user's shell, so the
+// commands that errors suggest carry only the flags a test gives.
 func (e *env) run(t *testing.T, args ...string) (string, string, error) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
 	root := cmd.NewRootCmd(&cliopt.Factory{}, cmd.DefaultRegistry())
 	root.SetOut(&stdout)
 	root.SetErr(&stderr)
-	root.SetArgs(append([]string{"--config", e.configPath}, args...))
+	t.Setenv("PVECTL_CONFIG", e.configPath)
+	root.SetArgs(args)
 	err := root.Execute()
 	return stdout.String(), stderr.String(), err
 }

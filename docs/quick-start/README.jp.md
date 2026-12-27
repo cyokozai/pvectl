@@ -218,10 +218,24 @@ virtualmachine/web (vmid 140) stopped
 ```
 
 名前と vmid は混ぜてよく、同じゲストを 2 回指しても 1 回として扱う。数字だけの引数は
-まず vmid として引き、その `TYPE` にその vmid のゲストが無いときだけ名前として引く。
-このとき結果の行には、届いたゲストの vmid が出る。2 つ目以降のゲストは操作の直前に
+vmid として引く。読み取りだけの `get` と `describe` は、その `TYPE` にその vmid の
+ゲストが無いとき、名前として引き直す。ゲストを操作する命令（`delete`・`stop`・`start`・
+`migrate`・`exec`）は、引き直さずにエラーで止まり、その数字を名前に持つゲストが
+あればその vmid を示す。`0120` のように vmid になり得ない数字も同じである。
+
+```console
+$ pvectl delete vm 902
+Error: virtualmachine "902": not found (no VirtualMachine has vmid 902; vmid 904 is named "902"); use: pvectl delete vm 904
+```
+
+案内されるコマンドは、指定した `--config` と `--context` を含むので、同じクラスターに届く。
+
+`delete`・`stop`・`start` は、すべての引数（`delete -f` ではすべての文書）がそれぞれ
+1 台のゲストに決まらなければ、何も操作しない。2 つ目以降のゲストは操作の直前に
 引き直し、その vmid が別の名前か別の種類のゲストに変わっていれば、そこで止まる。
 マニフェストの `metadata.name` は常に名前である。vmid を固定するには `spec.vmid` を使う。
+`spec.vmid` があるとき、`delete -f` は名前と vmid の両方が合うゲストだけを削除し、
+その名前のゲストの vmid が違えばエラーで止まる。
 
 すべての動詞が受け付けるグローバルフラグ:
 

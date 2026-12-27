@@ -224,12 +224,28 @@ virtualmachine/web (vmid 140) stopped
 ```
 
 Names and vmids can be mixed, and a guest given twice counts once. An argument
-that is only digits is taken as a vmid first, and as a name only when no guest
-of that `TYPE` has the vmid; the result line then shows the vmid it reached.
-Each guest after the first is looked up again just before its turn, and the
-command stops if its vmid now belongs to a guest of another name or kind.
+that is only digits is a vmid. `get` and `describe`, which only read, take it
+as a name when no guest of that `TYPE` has the vmid. The commands that act on a
+guest (`delete`, `stop`, `start`, `migrate`, `exec`) stop with an error instead,
+also for digits that cannot be a vmid (`0120`), and give the vmid of the guest
+that has the digits as its name:
+
+```console
+$ pvectl delete vm 902
+Error: virtualmachine "902": not found (no VirtualMachine has vmid 902; vmid 904 is named "902"); use: pvectl delete vm 904
+```
+
+A suggested command repeats the `--config` and `--context` you gave, so it
+reaches the same cluster.
+
+`delete`, `stop`, and `start` do nothing unless every argument, or every
+document given to `delete -f`, matches one guest. Each guest after the first is
+looked up again just before its turn, and the command stops if its vmid now
+belongs to a guest of another name or kind.
+
 In a manifest, `metadata.name` is always a name; pin a vmid there with
-`spec.vmid`.
+`spec.vmid`. `delete -f` then deletes only the guest that has both, and stops
+with an error if the guest of that name has another vmid.
 
 Global flags, accepted by every verb:
 

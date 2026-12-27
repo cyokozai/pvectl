@@ -142,7 +142,7 @@ func TestExecRejectsTypeMismatch(t *testing.T) {
 		if !errors.Is(err, api.ErrNotFound) {
 			t.Fatalf("exec ct <VM>: error = %v, want ErrNotFound", err)
 		}
-		for _, want := range []string{`linuxcontainer "web-server"`, "VirtualMachine", "pvectl exec vm 100"} {
+		for _, want := range []string{`linuxcontainer "web-server"`, "VirtualMachine", "pvectl --config " + e.configPath + " exec vm 100"} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("error %q does not mention %q", err, want)
 			}
