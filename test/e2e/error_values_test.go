@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -43,6 +45,10 @@ var misplaced = []string{
 	"!!int SECRETVALUE",
 	"!!binary SECRETVALUE",
 	`"\SECRETVALUE"`,
+	`"SECRETVALUE"`,
+	"'987654321'",
+	"98765432109876543210",
+	`""`,
 }
 
 // Together the manifests of a kind have every field of its spec; two are
@@ -161,8 +167,14 @@ type mutation struct {
 	line int // of the replaced value in doc
 }
 
+// isBlank is whether the mutation leaves a value out.
+func (m mutation) isBlank() bool {
+	return m.form == `""` || strings.HasSuffix(m.form, ": }") || !strings.Contains(m.form, ":") && strings.HasPrefix(m.form, "{")
+}
+
 // mutations replaces every value in doc, whole blocks included, by every
-// form of a misplaced secret.
+// form of a misplaced secret, and every mapping by one that has a key with
+// no value, as an empty template variable leaves it.
 func mutations(t *testing.T, doc string) []mutation {
 	t.Helper()
 	const placeholder = "PLACEHOLDER"
@@ -180,7 +192,14 @@ func mutations(t *testing.T, doc string) []mutation {
 			t.Fatal(err)
 		}
 		before, after, _ := strings.Cut(string(data), placeholder)
-		for _, form := range misplaced {
+		forms := misplaced
+		if n.Kind == yaml.MappingNode {
+			for i := 0; i < len(n.Content); i += 2 {
+				key := n.Content[i].Value
+				forms = append(forms[:len(forms):len(forms)], "{"+key+": }", "{"+key+"}")
+			}
+		}
+		for _, form := range forms {
 			out = append(out, mutation{path: path, form: form, doc: before + form + after, line: strings.Count(before, "\n") + 1})
 		}
 	})
@@ -204,7 +223,11 @@ func walkValues(n *yaml.Node, path string, visit func(*yaml.Node, string)) {
 	visit(n, path)
 }
 
-var rxLine = regexp.MustCompile(`line (\d+)`)
+var (
+	rxLine = regexp.MustCompile(`line (\d+)`)
+	// rxField matches the field an error is about.
+	rxField = regexp.MustCompile(`(spec|metadata)\.\w|missing required field "`)
+)
 
 // checkRefusal looks for a mark in the output of a refused command, and
 // for a line that is not the one of the mistake.
@@ -233,6 +256,52 @@ func reportOnce(t *testing.T) func(problem, form, output string) {
 	}
 }
 
+type mutationResult struct {
+	refused  bool
+	problems []struct{ what, output string }
+}
+
+// tryMutation gives a file at path, with m after the document first, to
+// every command that reads manifests.
+func tryMutation(m mutation, first, path string) (result mutationResult) {
+	fail := func(what, output string) {
+		result.problems = append(result.problems, struct{ what, output string }{what, output})
+	}
+	if err := os.WriteFile(path, []byte(first+"---\n"+m.doc), 0600); err != nil {
+		fail("cannot write the manifest", err.Error())
+		return result
+	}
+	for _, verb := range []string{"apply --dry-run=client", "diff", "delete"} {
+		_, stderr, err := execute(append(strings.Fields(verb), "-f", path)...)
+		if verb == "apply --dry-run=client" {
+			if err == nil {
+				break // a value that fits its field
+			}
+			result.refused = true
+		}
+		if err == nil {
+			continue // what only a create needs
+		}
+		output := strings.ReplaceAll(stderr+err.Error(), path, "FILE")
+		if strings.HasSuffix(output, "not found") || err.Error() == "" {
+			continue // accepted by this verb; db is not in the cluster
+		}
+		problems := checkRefusal(output, m, strings.Count(first, "\n")+1)
+		saysWhere := m.path != "" && strings.Contains(output, m.path)
+		if m.isBlank() {
+			// Like a line left out, it can make another field wrong.
+			saysWhere = rxField.MatchString(output)
+		}
+		if !saysWhere && !rxLine.MatchString(output) {
+			problems = append(problems, "does not say where")
+		}
+		for _, problem := range problems {
+			fail(verb+": "+m.path+": "+problem, output)
+		}
+	}
+	return result
+}
+
 // No check of a manifest quotes what the user wrote: it can be a secret in
 // the wrong field. It says where the mistake is, by the path of the field or
 // by its line. Every value of a manifest is replaced in turn, so that a
@@ -244,36 +313,31 @@ func TestManifestErrorsQuoteNoValue(t *testing.T) {
 				e := newNodesEnv(t)
 				mustRun(t, e, "apply", "--dry-run=client", "-f", writeDocs(t, full))
 				first := creatableDoc(g, "db", "")
-				offset := strings.Count(first, "\n") + 1
-				path := filepath.Join(t.TempDir(), "guests.yaml")
+				all := mutations(t, full)
+				results := make([]mutationResult, len(all))
+				// Most of the time goes into reading YAML under the race
+				// detector, so the manifests are shared out to goroutines.
+				t.Setenv("PVECTL_CONFIG", e.configPath)
+				dir := t.TempDir()
+				var next atomic.Int64
+				var workers sync.WaitGroup
+				for w := range 8 {
+					workers.Go(func() {
+						path := filepath.Join(dir, fmt.Sprintf("guests%d.yaml", w))
+						for i := next.Add(1) - 1; int(i) < len(all); i = next.Add(1) - 1 {
+							results[i] = tryMutation(all[i], first, path)
+						}
+					})
+				}
+				workers.Wait()
 				refused := 0
 				report := reportOnce(t)
-				for _, m := range mutations(t, full) {
-					if err := os.WriteFile(path, []byte(first+"---\n"+m.doc), 0600); err != nil {
-						t.Fatal(err)
+				for i, result := range results {
+					if result.refused {
+						refused++
 					}
-					for _, verb := range []string{"apply --dry-run=client", "diff", "delete"} {
-						_, stderr, err := e.run(t, append(strings.Fields(verb), "-f", path)...)
-						if verb == "apply --dry-run=client" {
-							if err == nil {
-								break // a value that fits its field
-							}
-							refused++
-						}
-						if err == nil {
-							continue // what only a create needs
-						}
-						output := strings.ReplaceAll(stderr+err.Error(), path, "FILE")
-						if strings.HasSuffix(output, "not found") || err.Error() == "" {
-							continue // accepted by this verb; db is not in the cluster
-						}
-						problems := checkRefusal(output, m, offset)
-						if !rxLine.MatchString(output) && (m.path == "" || !strings.Contains(output, m.path)) {
-							problems = append(problems, "does not say where")
-						}
-						for _, problem := range problems {
-							report(verb+": "+m.path+": "+problem, m.form, output)
-						}
+					for _, p := range result.problems {
+						report(p.what, all[i].form, p.output)
 					}
 				}
 				if refused < 100 {
@@ -284,10 +348,9 @@ func TestManifestErrorsQuoteNoValue(t *testing.T) {
 	}
 }
 
-// The same for the config file. The names a user gave to its entries are
-// shown, as they say which entry is meant.
+// The same for the config file. An error names the entry that it is about,
+// but not the others: a secret can stand where one of their names belongs.
 func TestConfigErrorsQuoteNoValue(t *testing.T) {
-	rxName := regexp.MustCompile(`\]\.name$`)
 	e := newNodesEnv(t)
 	refused := 0
 	report := reportOnce(t)
@@ -299,9 +362,7 @@ func TestConfigErrorsQuoteNoValue(t *testing.T) {
 		if m.form == "" && err != nil {
 			t.Fatalf("the config is refused without a mistake: %v", err)
 		}
-		var text string
-		isText := yaml.Unmarshal([]byte(m.form), &text) == nil
-		if err == nil || rxName.MatchString(m.path) && isText {
+		if err == nil {
 			continue
 		}
 		refused++

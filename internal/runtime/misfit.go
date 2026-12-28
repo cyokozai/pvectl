@@ -9,6 +9,16 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// MisfitError says why a document is not a manifest. It quotes no value.
+type MisfitError struct{ Problems []string }
+
+func (e *MisfitError) Error() string {
+	if len(e.Problems) == 1 {
+		return e.Problems[0]
+	}
+	return fmt.Sprintf("%d mistakes:\n  %s", len(e.Problems), strings.Join(e.Problems, "\n  "))
+}
+
 // misfits says where the YAML n does not fit the type of into, by the line
 // of the file and the path of the field, and what belongs there. yaml.v3
 // finds the same mistakes, but its messages quote values and name no field.
@@ -25,7 +35,10 @@ func misfits(n *yaml.Node, into any, path string) []string {
 // maxChecks ends the check of a document whose aliases expand without end.
 const maxChecks = 10_000
 
-var rxFieldName = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+var (
+	rxFieldName = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+	rxDigits    = regexp.MustCompile(`^[-+]?[0-9_]+$`)
+)
 
 type misfitChecker struct {
 	found  []string
@@ -72,7 +85,7 @@ func (c *misfitChecker) check(n *yaml.Node, t reflect.Type, path string) {
 		}
 	default:
 		if n.Decode(reflect.New(t).Interface()) != nil {
-			c.report(line, "%s must be %s", orDocument(path), form(t))
+			c.report(line, "%s", mistake(n, t, orDocument(path)))
 		}
 	}
 }
@@ -185,6 +198,22 @@ func structFields(t reflect.Type) []structField {
 		}
 	}
 	return fields
+}
+
+// mistake says how n, the value of the field name, does not fit t.
+func mistake(n *yaml.Node, t reflect.Type, name string) string {
+	isText := n.ShortTag() == "!!str"
+	isQuoted := n.Style&(yaml.SingleQuotedStyle|yaml.DoubleQuotedStyle) != 0
+	takesPlain := t.Kind() == reflect.Int || t.Kind() == reflect.Bool
+	switch {
+	case isText && n.Value == "":
+		return fmt.Sprintf("%s has no value; it must be %s", name, form(t))
+	case isText && isQuoted && takesPlain:
+		return fmt.Sprintf("%s must be %s, without quotes", name, form(t))
+	case !isText && t.Kind() == reflect.Int && rxDigits.MatchString(n.Value):
+		return fmt.Sprintf("%s must be %s; this one is out of range", name, form(t))
+	}
+	return fmt.Sprintf("%s must be %s", name, form(t))
 }
 
 // form describes the values that fit t.

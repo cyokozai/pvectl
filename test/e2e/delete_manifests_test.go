@@ -125,17 +125,17 @@ func TestDeleteWithoutANameDoesNotTakeANamelessGuest(t *testing.T) {
 func TestDeleteManifestErrorQuotesNoValue(t *testing.T) {
 	head := "apiVersion: pve.io/v1alpha1\nkind: VirtualMachine\nmetadata:\n  name: web\n"
 	for name, tc := range map[string]struct{ spec, want string }{
-		"spec": {"spec: hunter2-secret\n", "line 5: a value has the wrong type"},
-		"vmid": {"spec:\n  vmid: hunter2-secret\n", "line 6: a value has the wrong type"},
+		"spec": {"spec: hunter2-secret\n", "line 5: spec must be a mapping with the fields targetNode, "},
+		"vmid": {"spec:\n  vmid: hunter2-secret\n", "line 6: spec.vmid must be a whole number, like 2\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newTwinsEnv(t, vmType)
 			path := writeDocs(t, head+tc.spec)
 			_, _, err := e.run(t, "delete", "-f", path)
-			want := path + ": spec.vmid cannot be read: " + tc.want +
-				"\n  hint: a guest can be deleted without its manifest, by its vmid: pvectl delete vm VMID"
-			if err == nil || err.Error() != want {
-				t.Errorf("error = %v\nwant    %s", err, want)
+			want := path + ": invalid spec for VirtualMachine: " + tc.want
+			hint := "\n  hint: a guest can be deleted without its manifest, by its vmid: pvectl delete vm VMID"
+			if err == nil || !strings.HasPrefix(err.Error(), want) || !strings.HasSuffix(err.Error(), hint) || strings.Contains(err.Error(), "hunter2") {
+				t.Errorf("error = %v\nwant    %s ... %s", err, want, hint)
 			}
 			assertNoWrites(t, e)
 		})

@@ -2,16 +2,14 @@ package config
 
 import (
 	"fmt"
-	"maps"
 	"net/url"
-	"slices"
-	"strconv"
 	"strings"
 )
 
 // Validate checks the config for structural and referential integrity.
-// All problems are reported at once, one per line. They name entries, but
-// quote no other value: it can be a secret written in the wrong field.
+// All problems are reported at once, one per line. Each names the entry it is
+// about, but quotes no other value, nor the names of other entries: it can be
+// a secret written in the wrong field.
 func (c *Config) Validate() error {
 	var errs []string
 
@@ -68,33 +66,21 @@ func (c *Config) Validate() error {
 		contexts[ctx.Name] = true
 
 		if !users[ctx.Context.User] {
-			errs = append(errs, fmt.Sprintf("context %q: user not found %s", ctx.Name, defined(users)))
+			errs = append(errs, fmt.Sprintf("context %q: user not found; its user must be the name of an entry in users", ctx.Name))
 		}
 		if !nodes[ctx.Context.Node] {
-			errs = append(errs, fmt.Sprintf("context %q: node not found %s", ctx.Name, defined(nodes)))
+			errs = append(errs, fmt.Sprintf("context %q: node not found; its node must be the name of an entry in nodes", ctx.Name))
 		}
 	}
 
 	if c.CurrentContext != "" && !contexts[c.CurrentContext] {
-		errs = append(errs, "current-context: context not found "+defined(contexts))
+		errs = append(errs, "current-context: context not found; it must be the name of an entry in contexts")
 	}
 
 	if len(errs) > 0 {
 		return fmt.Errorf("invalid config:\n  - %s", strings.Join(errs, "\n  - "))
 	}
 	return nil
-}
-
-// defined lists the names that a reference can have.
-func defined(names map[string]bool) string {
-	var quoted []string
-	for _, name := range slices.Sorted(maps.Keys(names)) {
-		quoted = append(quoted, strconv.Quote(name))
-	}
-	if len(quoted) == 0 {
-		return "(none is defined)"
-	}
-	return "(defined: " + strings.Join(quoted, ", ") + ")"
 }
 
 // ResolvedContext is a context with its user and node references resolved.

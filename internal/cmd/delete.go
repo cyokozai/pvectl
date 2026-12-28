@@ -5,7 +5,6 @@ import (
 	"fmt"
 
 	"github.com/spf13/cobra"
-	"gopkg.in/yaml.v3"
 
 	"github.com/cyokozai/pvectl/internal/cliopt"
 	"github.com/cyokozai/pvectl/internal/config"
@@ -36,7 +35,7 @@ matches one guest.`,
 				return errors.New("use either -f or TYPE NAME|VMID, not both")
 			case len(filenames) > 0:
 				objs, err := decodeManifests(filenames)
-				if _, misshapen := errors.AsType[*yaml.TypeError](err); misshapen {
+				if _, misshapen := errors.AsType[*runtime.MisfitError](err); misshapen {
 					return withoutManifestHint(f, "TYPE", err)
 				}
 				if err != nil {
@@ -91,9 +90,13 @@ func deleteTarget(f *cliopt.Factory, reg *resource.Registry, obj *runtime.Unstru
 	if obj.Metadata.Name == "" {
 		return guestTarget{}, fmt.Errorf("%s: metadata.name is required", obj.Source)
 	}
-	vmid, err := declaredVMID(obj)
+	err = refuseEmptyVMID(obj, "delete")
 	if err == nil {
 		err = deleter.ValidateManifest(obj)
+	}
+	var vmid *int
+	if err == nil {
+		vmid, err = declaredVMID(obj)
 	}
 	if err != nil {
 		return guestTarget{}, withoutManifestHint(f, deleter.GuestKind().Arg, err)
@@ -101,11 +104,8 @@ func deleteTarget(f *cliopt.Factory, reg *resource.Registry, obj *runtime.Unstru
 	return guestTarget{h: deleter, arg: resource.GuestDeclared(obj.Metadata.Name, vmid), act: deleter.Delete}, nil
 }
 
-// declaredVMID is the manifest's spec.vmid, nil if it has none.
+// declaredVMID is the spec.vmid of a valid manifest, nil if it has none.
 func declaredVMID(obj *runtime.Unstructured) (*int, error) {
-	if err := refuseEmptyVMID(obj, "delete"); err != nil {
-		return nil, err
-	}
 	var spec struct {
 		VMID *int `yaml:"vmid"`
 	}

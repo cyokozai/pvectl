@@ -85,9 +85,9 @@ func decodeManifests(filenames []string) ([]*runtime.Unstructured, error) {
 }
 
 // refuseEmptyVMID is an error if the manifest has a spec.vmid with no
-// value: whoever wrote the line, or the template that filled it, meant
-// one guest, and the name alone could mean another. A spec that cannot be
-// read is left to the decoding that follows.
+// value, or with an empty text: whoever wrote the line, or the template
+// that filled it, meant one guest, and the name alone could mean another.
+// A spec that cannot be read is left to the decoding that follows.
 func refuseEmptyVMID(obj *runtime.Unstructured, verb string) error {
 	var spec struct {
 		VMID yaml.Node `yaml:"vmid"`
@@ -95,8 +95,8 @@ func refuseEmptyVMID(obj *runtime.Unstructured, verb string) error {
 	if err := obj.Spec.Decode(&spec); err != nil || spec.VMID.IsZero() {
 		return nil
 	}
-	var vmid *int
-	if err := spec.VMID.Decode(&vmid); err != nil || vmid != nil {
+	var vmid any
+	if err := spec.VMID.Decode(&vmid); err != nil || vmid != nil && vmid != "" {
 		return nil
 	}
 	return fmt.Errorf("%s: spec.vmid has no value; fill it in, or remove the line to %s by metadata.name alone", obj.Source, verb)

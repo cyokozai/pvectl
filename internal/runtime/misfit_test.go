@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -31,7 +32,16 @@ func TestDecodeSpecSaysWhatDoesNotFit(t *testing.T) {
 		"repeated key":  {"  count: 1\n  name: a\n  count: 2\n", []string{"line 6: a key is written twice in spec (first at line 4)"}},
 		"key is a list": {"  raw: {[a]: b}\n", []string{"line 4: a key in spec.raw must be a single text value"}},
 		"odd map key":   {"  raw: {'a:b': [x]}\n", []string{"line 4: an entry of spec.raw must be a single text value"}},
-		"tag":           {"  name: !!int abc\n", []string{"line 4: spec.name must be a single text value"}},
+		"empty in flow style": {"  items: [{name: , on: }, {on}]\n", []string{
+			"line 4: spec.items[0].on has no value; it must be true or false",
+			"line 4: spec.items[1].on has no value; it must be true or false"}},
+		"empty, by an alias": {"  items: [{name: &none , on: *none}]\n", []string{"line 4: spec.items[0].on has no value; it must be true or false"}},
+		"empty text":         {"  count: ''\n  items: ''\n", []string{"line 4: spec.count has no value; it must be a whole number, like 2", `line 5: spec.items has no value; it must be a list, with a line "- ..." for each item`}},
+		"tagged null":        {"  items: [{on: !!null , no: 1}]\n", []string{`line 4: unknown field "no" in spec.items[0]`}},
+		"quoted":             {"  count: \"2\"\n  items: [{on: 'true'}]\n", []string{"line 4: spec.count must be a whole number, like 2, without quotes", "line 5: spec.items[0].on must be true or false, without quotes"}},
+		"too large":          {"  count: 9223372036854775808\n", []string{"line 4: spec.count must be a whole number, like 2; this one is out of range"}},
+		"digits as text":     {"  count: !!str 5\n", []string{"line 4: spec.count must be a whole number, like 2"}},
+		"tag":                {"  name: !!int abc\n", []string{"line 4: spec.name must be a single text value"}},
 
 		"merge":              {"  items:\n    - &a {name: x}\n    - {<<: *a, on: true}\n", nil},
 		"overridden merge":   {"  items: [{<<: {on: 5}, on: true}]\n", nil},
@@ -52,7 +62,11 @@ func TestDecodeSpecSaysWhatDoesNotFit(t *testing.T) {
 				}
 				return
 			}
-			want := "f.yaml: invalid spec for Test: yaml: unmarshal errors:\n  " + strings.Join(tc.want, "\n  ")
+			want := "f.yaml: invalid spec for Test: "
+			if len(tc.want) > 1 {
+				want += fmt.Sprintf("%d mistakes:\n  ", len(tc.want))
+			}
+			want += strings.Join(tc.want, "\n  ")
 			if err == nil || err.Error() != want {
 				t.Errorf("DecodeSpec() error = %v\nwant %s", err, want)
 			}
@@ -65,6 +79,8 @@ func TestDecodeAliasWithoutAnAnchor(t *testing.T) {
 	const head = "apiVersion: v1\nkind: Test\n"
 	for name, tc := range map[string]struct{ doc, want string }{
 		"one line":     {head + "metadata: {name: *hunter2}\n", "failed to parse document 0: line 3: a value that starts with *"},
+		"CR line ends": {strings.ReplaceAll(head+"\nmetadata: {name: *hunter2}\n", "\n", "\r"), "failed to parse document 0: line 4: a value that starts with *"},
+		"CRLF":         {strings.ReplaceAll(head+"\nmetadata: {name: *hunter2}\n", "\n", "\r\n"), "failed to parse document 0: line 4: a value that starts with *"},
 		"which of two": {head + "# not *hunter2\nmetadata: {name: *hunter2}\n", "failed to parse document 0: a value that starts with *"},
 	} {
 		t.Run(name, func(t *testing.T) {

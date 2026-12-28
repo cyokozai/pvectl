@@ -124,6 +124,7 @@ func (u *Unstructured) DecodeSpec(into any) error {
 	if u.SpecIsEmpty() {
 		return nil // leave the zero value
 	}
+	quoteBlanks(&u.Spec, false)
 	raw, err := yaml.Marshal(&u.Spec)
 	if err != nil {
 		return fmt.Errorf("%s: failed to re-encode spec: %w", u.Source, config.WithoutValues(err))
@@ -141,4 +142,15 @@ func (u *Unstructured) DecodeSpec(into any) error {
 		return fmt.Errorf("%s: invalid spec for %s: %w", u.Source, u.Kind, err)
 	}
 	return nil
+}
+
+// quoteBlanks makes a value that is left out inside {} or [] an empty text,
+// as yaml.v3 writes it there. Then the error describes what was decoded.
+func quoteBlanks(n *yaml.Node, inFlow bool) {
+	if inFlow && n.Kind == yaml.ScalarNode && n.Value == "" && n.Style == 0 && n.ShortTag() == "!!null" {
+		n.Tag, n.Style = "!!str", yaml.SingleQuotedStyle
+	}
+	for _, child := range n.Content {
+		quoteBlanks(child, inFlow || n.Style&yaml.FlowStyle != 0)
+	}
 }
