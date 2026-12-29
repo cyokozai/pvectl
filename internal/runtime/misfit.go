@@ -181,7 +181,9 @@ func (c *misfitChecker) eachEntry(n *yaml.Node, path string, entry func(key, val
 			c.report(source.Line, "the merge key (<<) in %s must be given a mapping, or a list of mappings", orDocument(path))
 			continue
 		}
-		merge(target(source))
+		if !c.repeatsKey(target(source), path) {
+			merge(target(source))
+		}
 	}
 }
 

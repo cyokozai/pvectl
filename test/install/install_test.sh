@@ -20,8 +20,9 @@ work=$(CDPATH='' cd -- "$work" && pwd) # macOS ends TMPDIR with a slash
 trap 'rm -rf "$work"' EXIT
 
 # Settings the developer may have exported. No case may see them unless it
-# sets them itself: end() fails one that installs into this directory.
-export PVECTL_VERSION=v1.0.0 PVECTL_INSTALL_DIR="$work/case/exported"
+# sets them itself: no such release exists, and end() fails a case that
+# installs into this directory.
+export PVECTL_VERSION=v9.9.9 PVECTL_INSTALL_DIR="$work/case/exported"
 
 # --- harness ---------------------------------------------------------------
 
@@ -468,7 +469,7 @@ end
 begin "--uninstall with nothing installed"
 run -- --uninstall
 want_status 0
-want_output "not installed"
+want_output "not installed in $bin"
 end
 
 begin "--uninstall refuses a symlink"
@@ -496,7 +497,9 @@ begin "a truncated download runs nothing, at any length"
 size=$(($(wc -c <"$script")))
 n=1
 while [ "$n" -le $((size - 2)) ]; do
-	head -c "$n" "$script" | HOME=$home TMPDIR=$tmpdir PATH=$work/none "$shell" 2>&1 || true
+	head -c "$n" "$script" |
+		env -u PVECTL_VERSION -u PVECTL_INSTALL_DIR \
+			HOME="$home" TMPDIR="$tmpdir" PATH="$work/none" "$shell" 2>&1 || true
 	n=$((n + 1))
 done >"$work/case/all"
 grep -i 'not found' "$work/case/all" | sort -u >"$work/case/out" || true
