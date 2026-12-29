@@ -78,7 +78,7 @@ func (c *misfitChecker) check(n *yaml.Node, t reflect.Type, path string) {
 	case n.Kind == yaml.MappingNode && t.Kind() == reflect.Struct:
 		c.checkFields(n, t, path, map[string]bool{})
 	case n.Kind == yaml.MappingNode && t.Kind() == reflect.Map:
-		c.checkEntries(n, t, path)
+		c.checkEntries(n, t, path, nil)
 	case n.Kind == yaml.SequenceNode && t.Kind() == reflect.Slice:
 		for i, item := range n.Content {
 			c.check(item, t.Elem(), fmt.Sprintf("%s[%d]", path, i))
@@ -129,11 +129,25 @@ func (c *misfitChecker) checkFields(n *yaml.Node, t reflect.Type, path string, d
 	})
 }
 
-func (c *misfitChecker) checkEntries(n *yaml.Node, t reflect.Type, path string) {
+// checkEntries checks the mapping n against the map t. If a merge key (<<)
+// brings n in, done has the keys that are set already, and they win.
+func (c *misfitChecker) checkEntries(n *yaml.Node, t reflect.Type, path string, done map[string]bool) {
+	set := done
+	if set == nil {
+		set = map[string]bool{}
+	}
 	c.eachEntry(n, path, func(key *yaml.Node, value *yaml.Node) {
-		c.check(value, t.Elem(), joinPath(path, target(key).Value))
+		name := target(key).Value
+		if done[name] {
+			return
+		}
+		// In yaml.v3 a key like 1, outside a merge, does not win over a merged 1.
+		if done != nil || target(key).ShortTag() == "!!str" {
+			set[name] = true
+		}
+		c.check(value, t.Elem(), joinPath(path, name))
 	}, func(merged *yaml.Node) {
-		c.checkEntries(merged, t, path)
+		c.checkEntries(merged, t, path, set)
 	})
 }
 

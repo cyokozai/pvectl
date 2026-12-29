@@ -233,7 +233,8 @@ end
 
 begin "reads the script from a pipe, with arguments"
 status=0
-env HOME="$home" TMPDIR="$tmpdir" PATH="$run_path" FIXTURES="$work/releases" CURL_LOG="$curl_log" \
+env -u PVECTL_VERSION -u PVECTL_INSTALL_DIR \
+	HOME="$home" TMPDIR="$tmpdir" PATH="$run_path" FIXTURES="$work/releases" CURL_LOG="$curl_log" \
 	"$shell" -s -- --version v1.0.0 <"$script" >"$work/case/out" 2>&1 || status=$?
 want_status 0
 want_version "$bin/pvectl" v1.0.0
