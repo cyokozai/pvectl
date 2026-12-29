@@ -25,8 +25,8 @@ type buildMetadata struct {
 }
 
 // resolveBuildMetadata fills in the metadata from info when nothing was
-// injected at link time. Date then holds the commit time, the only time Go
-// records. info may be nil.
+// injected at link time. Date stays unknown: Go records the time of the
+// commit, not of the build. info may be nil.
 func resolveBuildMetadata(embedded buildMetadata, info *debug.BuildInfo) buildMetadata {
 	m := embedded
 	if info == nil || m != (buildMetadata{defaultVersion, defaultCommit, defaultDate}) {
@@ -45,9 +45,6 @@ func resolveBuildMetadata(embedded buildMetadata, info *debug.BuildInfo) buildMe
 		if settings["vcs.modified"] == "true" {
 			m.Commit += "-dirty"
 		}
-	}
-	if t := settings["vcs.time"]; t != "" {
-		m.Date = t
 	}
 	return m
 }

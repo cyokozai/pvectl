@@ -19,6 +19,11 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/pvectl-install-test.XXXXXX")
 work=$(CDPATH='' cd -- "$work" && pwd) # macOS ends TMPDIR with a slash
 trap 'rm -rf "$work"' EXIT
 
+# Settings the developer may have exported. No case may see them unless it
+# sets them itself: no such release exists, and end() fails a case that
+# installs into this directory.
+export PVECTL_VERSION=v9.9.9 PVECTL_INSTALL_DIR="$work/case/exported"
+
 # --- harness ---------------------------------------------------------------
 
 begin() {
@@ -58,6 +63,7 @@ fail() {
 end() {
 	leftover=$(ls -A "$tmpdir")
 	[ -z "$leftover" ] || fail "temporary files left behind: $leftover"
+	want_absent "$PVECTL_INSTALL_DIR"
 	if [ "$case_failed" = 0 ]; then
 		printf 'ok   %s\n' "$name"
 	else
@@ -228,7 +234,8 @@ end
 
 begin "reads the script from a pipe, with arguments"
 status=0
-env HOME="$home" TMPDIR="$tmpdir" PATH="$run_path" FIXTURES="$work/releases" CURL_LOG="$curl_log" \
+env -u PVECTL_VERSION -u PVECTL_INSTALL_DIR \
+	HOME="$home" TMPDIR="$tmpdir" PATH="$run_path" FIXTURES="$work/releases" CURL_LOG="$curl_log" \
 	"$shell" -s -- --version v1.0.0 <"$script" >"$work/case/out" 2>&1 || status=$?
 want_status 0
 want_version "$bin/pvectl" v1.0.0
@@ -462,7 +469,7 @@ end
 begin "--uninstall with nothing installed"
 run -- --uninstall
 want_status 0
-want_output "not installed"
+want_output "not installed in $bin"
 end
 
 begin "--uninstall refuses a symlink"
@@ -490,7 +497,9 @@ begin "a truncated download runs nothing, at any length"
 size=$(($(wc -c <"$script")))
 n=1
 while [ "$n" -le $((size - 2)) ]; do
-	head -c "$n" "$script" | HOME=$home TMPDIR=$tmpdir PATH=$work/none "$shell" 2>&1 || true
+	head -c "$n" "$script" |
+		env -u PVECTL_VERSION -u PVECTL_INSTALL_DIR \
+			HOME="$home" TMPDIR="$tmpdir" PATH="$work/none" "$shell" 2>&1 || true
 	n=$((n + 1))
 done >"$work/case/all"
 grep -i 'not found' "$work/case/all" | sort -u >"$work/case/out" || true

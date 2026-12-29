@@ -21,6 +21,7 @@ func TestResolveBuildMetadata(t *testing.T) {
 	)
 	withVCS := []string{"vcs.revision", revision, "vcs.time", vcsTime, "vcs.modified", "false"}
 
+	// vcs.time is when the commit was made, so it is never the build date.
 	tests := []struct {
 		name     string
 		embedded buildMetadata
@@ -63,19 +64,19 @@ func TestResolveBuildMetadata(t *testing.T) {
 			name:     "pseudo-version with vcs settings",
 			embedded: notEmbedded,
 			info:     info(pseudo, withVCS...),
-			want:     buildMetadata{Version: pseudo, Commit: "32e4ce9", Date: vcsTime},
+			want:     buildMetadata{Version: pseudo, Commit: "32e4ce9", Date: "unknown"},
 		},
 		{
 			name:     "vcs settings without a version",
 			embedded: notEmbedded,
 			info:     info("(devel)", withVCS...),
-			want:     buildMetadata{Version: "dev", Commit: "32e4ce9", Date: vcsTime},
+			want:     buildMetadata{Version: "dev", Commit: "32e4ce9", Date: "unknown"},
 		},
 		{
 			name:     "modified tree marks the commit",
 			embedded: notEmbedded,
 			info:     info(pseudo+"+dirty", "vcs.revision", revision, "vcs.time", vcsTime, "vcs.modified", "true"),
-			want:     buildMetadata{Version: pseudo + "+dirty", Commit: "32e4ce9-dirty", Date: vcsTime},
+			want:     buildMetadata{Version: pseudo + "+dirty", Commit: "32e4ce9-dirty", Date: "unknown"},
 		},
 		{
 			name:     "modified without a revision",

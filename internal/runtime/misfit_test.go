@@ -48,6 +48,19 @@ func TestDecodeSpecSaysWhatDoesNotFit(t *testing.T) {
 		"mistake in a merge": {"  items: [{<<: [{name: x}, {on: 5}]}]\n", []string{"line 4: spec.items[0].on must be true or false"}},
 		"merge of text":      {"  <<: abc\n", []string{"line 4: the merge key (<<) in spec must be given a mapping, or a list of mappings"}},
 
+		// A count of the wrong type makes yaml.v3 fail, so that the maps are checked.
+		"overridden in a map":          {"  raw: {<<: {foo: [bad]}, foo: good}\n  count: x\n", []string{"line 5: spec.count must be a whole number, like 2"}},
+		"overridden by an earlier map": {"  raw: {<<: [{foo: good}, {foo: [bad]}]}\n  count: x\n", []string{"line 5: spec.count must be a whole number, like 2"}},
+		"overridden in a nested merge": {"  raw: {<<: [{<<: {foo: [bad]}, foo: good}, {foo: [bad]}]}\n  count: x\n", []string{"line 5: spec.count must be a whole number, like 2"}},
+		"overrides a later map":        {"  raw: {<<: [{foo: [bad]}, {foo: good}]}\n", []string{"line 4: spec.raw.foo must be a single text value"}},
+		"mistake in a merged map":      {"  raw: {<<: {foo: [bad]}, bar: good}\n", []string{"line 4: spec.raw.foo must be a single text value"}},
+		"number key does not override": {"  raw: {<<: {1: [bad]}, 1: good}\n", []string{"line 4: spec.raw.1 must be a single text value"}},
+
+		"repeated key in a merged map":     {"  raw:\n    <<:\n      foo: x\n      foo: [bad]\n", []string{"line 7: a key is written twice in spec.raw (first at line 6)"}},
+		"repeated key in a list of merges": {"  raw:\n    <<:\n      - {bar: [bad]}\n      - foo: x\n        foo: y\n", []string{"line 6: spec.raw.bar must be a single text value", "line 8: a key is written twice in spec.raw (first at line 7)"}},
+		"repeated key in a nested merge":   {"  raw:\n    <<:\n      <<:\n        foo: x\n        foo: y\n", []string{"line 8: a key is written twice in spec.raw (first at line 7)"}},
+		"repeated field in a merge":        {"  items:\n    - <<:\n        on: true\n        on: 5\n", []string{"line 7: a key is written twice in spec.items[0] (first at line 6)"}},
+
 		"merge of itself": {"  raw: &r {<<: *r}\n", []string{"a value does not fit its field, or a YAML alias expands too far"}},
 	} {
 		t.Run(name, func(t *testing.T) {
