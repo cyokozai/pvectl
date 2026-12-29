@@ -220,15 +220,23 @@ func merge(cfg *Config, old []byte) ([]byte, error) {
 func parse(data []byte) (*Config, error) {
 	var cfg Config
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
-		return nil, WithoutValues(err)
+		return nil, WithoutValuesOf(data, err)
 	}
 	return &cfg, nil
 }
 
-// WithoutValues describes a yaml.v3 error by its kind and line. Of the
-// library's messages only syntax errors ("yaml: line N: ...") are passed
-// on, as they are fixed texts; the others may quote a value, a key or an
-// anchor name. For an unknown field see UnknownField.
+// rxFixedText matches the messages of yaml.v3 that quote nothing: what its
+// parser finds wrong with the syntax or the encoding, by line if it is not
+// the first one, and two about values. The rest may quote a value, a key or
+// an anchor name.
+var rxFixedText = regexp.MustCompile(`^yaml: (line \d+: |` +
+	`did not find |could not find |found |mapping (keys|values) are not allowed |block sequence entries are not allowed |` +
+	`exceeded max depth of |control characters are not allowed$|(un)?expected low surrogate area$|incomplete UTF-|` +
+	`invalid ((leading|trailing) UTF-8 octet|length of a UTF-8 sequence|character sequence|Unicode character)$|` +
+	`!!binary value contains invalid base64 data$|map merge requires map or sequence of maps as the value$)`)
+
+// WithoutValues describes a yaml.v3 error by its kind and line, or by the
+// library's own message if that is a fixed text.
 func WithoutValues(err error) error {
 	var typeErr *yaml.TypeError
 	if errors.As(err, &typeErr) {
@@ -241,8 +249,6 @@ func WithoutValues(err error) error {
 			}
 			if strings.HasPrefix(detail, "mapping key ") {
 				problem = "a key is written twice"
-			} else if _, unknown, ok := UnknownField(e); ok {
-				problem = unknown
 			}
 			var line int
 			if _, scanErr := fmt.Sscanf(e, "line %d:", &line); scanErr == nil {
@@ -253,7 +259,7 @@ func WithoutValues(err error) error {
 		return errors.New(strings.Join(problems, "; "))
 	}
 	switch msg := err.Error(); {
-	case strings.HasPrefix(msg, "yaml: line "):
+	case rxFixedText.MatchString(msg):
 		return errors.New(msg)
 	case strings.HasPrefix(msg, "yaml: unknown anchor "):
 		return errors.New("a value that starts with * is read as a YAML alias, and its anchor is not defined; " +
@@ -263,23 +269,33 @@ func WithoutValues(err error) error {
 }
 
 var (
-	rxUnknownField = regexp.MustCompile(`(?s)^(line \d+: )?field (.*) not found in type `)
-	rxFieldName    = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+	rxUnknownAnchor = regexp.MustCompile(`^yaml: unknown anchor '(.+)' referenced$`)
+	// rxLineEnd matches the line breaks that yaml.v3 counts, see isBreak.
+	rxLineEnd = regexp.MustCompile("\r\n|[\n\r\u0085\u2028\u2029]")
 )
 
-// UnknownField describes the message of a strict yaml.v3 decoder about an
-// unknown field, apart from its "line N: ", if it has one. ok is false for
-// any other message. The name is given only if it looks like one: in
-// {passwordFrom:x}, written without a space, the key holds the value.
-func UnknownField(message string) (line, problem string, ok bool) {
-	m := rxUnknownField.FindStringSubmatch(message)
+// WithoutValuesOf is WithoutValues for an error about data. It also finds
+// the line of an alias that has no anchor, which yaml.v3 does not give.
+func WithoutValuesOf(data []byte, err error) error {
+	safe := WithoutValues(err)
+	m := rxUnknownAnchor.FindStringSubmatch(err.Error())
 	if m == nil {
-		return "", "", false
+		return safe
 	}
-	if !rxFieldName.MatchString(m[2]) {
-		return m[1], "unknown field (its name is not shown, as it may hold a value; is a space missing after a colon?)", true
+	line := 0
+	for i, text := range rxLineEnd.Split(string(data), -1) {
+		if !strings.Contains(text, "*"+m[1]) {
+			continue
+		}
+		if line != 0 {
+			return safe // on several lines, and only one is the alias
+		}
+		line = i + 1
 	}
-	return m[1], fmt.Sprintf("unknown field %q", m[2]), true
+	if line == 0 {
+		return safe
+	}
+	return fmt.Errorf("line %d: %w", line, safe)
 }
 
 // difference names the first place where got does not say what want

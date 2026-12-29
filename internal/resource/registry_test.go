@@ -94,7 +94,7 @@ func TestRegistryForObject(t *testing.T) {
 			TypeMeta: runtime.TypeMeta{APIVersion: "pve.io/v9", Kind: "VirtualMachine"},
 			Source:   "vm.yaml",
 		}
-		if _, err := r.ForObject(u); err == nil || !strings.Contains(err.Error(), "pve.io/v9") {
+		if _, err := r.ForObject(u); err == nil || !strings.Contains(err.Error(), `unsupported apiVersion for kind VirtualMachine (expected "pve.io/v1alpha1")`) {
 			t.Fatalf("ForObject() error = %v, want unsupported apiVersion error", err)
 		}
 	})

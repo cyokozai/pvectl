@@ -3,11 +3,8 @@ package cmd
 import (
 	"errors"
 	"fmt"
-	"io"
-	"strings"
 
 	"github.com/spf13/cobra"
-	"gopkg.in/yaml.v3"
 
 	"github.com/cyokozai/pvectl/internal/cliopt"
 	"github.com/cyokozai/pvectl/internal/config"
@@ -38,7 +35,7 @@ matches one guest.`,
 				return errors.New("use either -f or TYPE NAME|VMID, not both")
 			case len(filenames) > 0:
 				objs, err := decodeManifests(filenames)
-				if _, misshapen := errors.AsType[*yaml.TypeError](err); misshapen {
+				if _, misshapen := errors.AsType[*runtime.MisfitError](err); misshapen {
 					return withoutManifestHint(f, "TYPE", err)
 				}
 				if err != nil {
@@ -93,9 +90,13 @@ func deleteTarget(f *cliopt.Factory, reg *resource.Registry, obj *runtime.Unstru
 	if obj.Metadata.Name == "" {
 		return guestTarget{}, fmt.Errorf("%s: metadata.name is required", obj.Source)
 	}
-	vmid, err := declaredVMID(obj)
+	err = refuseEmptyVMID(obj, "delete")
 	if err == nil {
-		err = validateManifest(deleter, obj)
+		err = deleter.ValidateManifest(obj)
+	}
+	var vmid *int
+	if err == nil {
+		vmid, err = declaredVMID(obj)
 	}
 	if err != nil {
 		return guestTarget{}, withoutManifestHint(f, deleter.GuestKind().Arg, err)
@@ -103,25 +104,15 @@ func deleteTarget(f *cliopt.Factory, reg *resource.Registry, obj *runtime.Unstru
 	return guestTarget{h: deleter, arg: resource.GuestDeclared(obj.Metadata.Name, vmid), act: deleter.Delete}, nil
 }
 
-// declaredVMID is the manifest's spec.vmid, nil if it has none. A
-// spec.vmid with no value is an error: whoever wrote the line, or the
-// template that filled it, meant one guest.
+// declaredVMID is the spec.vmid of a valid manifest, nil if it has none.
 func declaredVMID(obj *runtime.Unstructured) (*int, error) {
 	var spec struct {
-		VMID yaml.Node `yaml:"vmid"`
+		VMID *int `yaml:"vmid"`
 	}
-	var vmid *int
-	err := obj.Spec.Decode(&spec)
-	if err == nil {
-		err = spec.VMID.Decode(&vmid)
-	}
-	if err != nil {
+	if err := obj.Spec.Decode(&spec); err != nil {
 		return nil, fmt.Errorf("%s: spec.vmid cannot be read: %w", obj.Source, config.WithoutValues(err))
 	}
-	if vmid == nil && !spec.VMID.IsZero() {
-		return nil, fmt.Errorf("%s: spec.vmid has no value; fill it in, or remove the line to delete by metadata.name alone", obj.Source)
-	}
-	return vmid, nil
+	return spec.VMID, nil
 }
 
 // withoutManifestHint adds to a refused manifest how to delete its guest
@@ -129,31 +120,6 @@ func declaredVMID(obj *runtime.Unstructured) (*int, error) {
 func withoutManifestHint(f *cliopt.Factory, typeArg string, err error) error {
 	return fmt.Errorf("%w\n  hint: a guest can be deleted without its manifest, by its vmid: %s",
 		err, resource.CommandLine(globalArgs(f), []string{"delete", typeArg, "VMID"}))
-}
-
-// validateManifest is the kind's own check, with an error that quotes no
-// value of a spec that does not decode.
-func validateManifest(v resource.ManifestValidator, obj *runtime.Unstructured) error {
-	err := v.ValidateManifest(obj)
-	invalid, ok := errors.AsType[*runtime.InvalidSpecError](err)
-	if !ok {
-		return err
-	}
-	problem := invalid.Err
-	if errors.Is(problem, io.EOF) {
-		return fmt.Errorf("%s: invalid spec for %s: the spec is empty", invalid.Source, invalid.Kind)
-	}
-	if typeErr, ok := errors.AsType[*yaml.TypeError](problem); ok {
-		// The lines are not those of the file.
-		unnumbered := &yaml.TypeError{}
-		for _, e := range typeErr.Errors {
-			_, detail, _ := strings.Cut(e, ": ")
-			unnumbered.Errors = append(unnumbered.Errors, detail)
-		}
-		problem = unnumbered
-	}
-	return fmt.Errorf("%s: invalid spec for %s: %w (for details, run apply --dry-run=client on it)",
-		invalid.Source, invalid.Kind, config.WithoutValues(problem))
 }
 
 // asDeleter narrows a handler to the optional delete capability.

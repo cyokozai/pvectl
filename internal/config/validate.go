@@ -7,15 +7,17 @@ import (
 )
 
 // Validate checks the config for structural and referential integrity.
-// All problems are reported at once, one per line.
+// All problems are reported at once, one per line. Each names the entry it is
+// about, but quotes no other value, nor the names of other entries: it can be
+// a secret written in the wrong field.
 func (c *Config) Validate() error {
 	var errs []string
 
 	if c.APIVersion != "v1" {
-		errs = append(errs, fmt.Sprintf("unsupported apiVersion %q (expected \"v1\")", c.APIVersion))
+		errs = append(errs, `unsupported apiVersion (expected "v1")`)
 	}
 	if c.Kind != "Config" {
-		errs = append(errs, fmt.Sprintf("unsupported kind %q (expected \"Config\")", c.Kind))
+		errs = append(errs, `unsupported kind (expected "Config")`)
 	}
 
 	users := map[string]bool{}
@@ -48,11 +50,11 @@ func (c *Config) Validate() error {
 		}
 		u, err := url.Parse(n.Node.Server)
 		if err != nil || u.Host == "" {
-			errs = append(errs, fmt.Sprintf("node %q: invalid server URL %q", n.Name, n.Node.Server))
+			errs = append(errs, fmt.Sprintf("node %q: invalid server URL (expected one like https://pve.example.com:8006)", n.Name))
 			continue
 		}
 		if u.Scheme != "http" && u.Scheme != "https" {
-			errs = append(errs, fmt.Sprintf("node %q: server URL scheme must be http or https, got %q", n.Name, u.Scheme))
+			errs = append(errs, fmt.Sprintf("node %q: server URL scheme must be http or https (expected a URL like https://pve.example.com:8006)", n.Name))
 		}
 	}
 
@@ -64,15 +66,15 @@ func (c *Config) Validate() error {
 		contexts[ctx.Name] = true
 
 		if !users[ctx.Context.User] {
-			errs = append(errs, fmt.Sprintf("context %q: user %q not found", ctx.Name, ctx.Context.User))
+			errs = append(errs, fmt.Sprintf("context %q: user not found; its user must be the name of an entry in users", ctx.Name))
 		}
 		if !nodes[ctx.Context.Node] {
-			errs = append(errs, fmt.Sprintf("context %q: node %q not found", ctx.Name, ctx.Context.Node))
+			errs = append(errs, fmt.Sprintf("context %q: node not found; its node must be the name of an entry in nodes", ctx.Name))
 		}
 	}
 
 	if c.CurrentContext != "" && !contexts[c.CurrentContext] {
-		errs = append(errs, fmt.Sprintf("current-context: context %q not found", c.CurrentContext))
+		errs = append(errs, "current-context: context not found; it must be the name of an entry in contexts")
 	}
 
 	if len(errs) > 0 {
@@ -106,11 +108,11 @@ func (c *Config) Resolve(contextName string) (*ResolvedContext, error) {
 
 	user := c.GetUser(ctx.Context.User)
 	if user == nil {
-		return nil, fmt.Errorf("context %q: user %q not found", name, ctx.Context.User)
+		return nil, fmt.Errorf("context %q: user not found", name)
 	}
 	node := c.GetNode(ctx.Context.Node)
 	if node == nil {
-		return nil, fmt.Errorf("context %q: node %q not found", name, ctx.Context.Node)
+		return nil, fmt.Errorf("context %q: node not found", name)
 	}
 
 	return &ResolvedContext{Name: name, Node: node.Node, User: user.User}, nil

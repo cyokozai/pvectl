@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/cyokozai/pvectl/internal/config"
 )
 
 // TypeMeta identifies the schema of a manifest document.
@@ -64,8 +66,7 @@ func parseAPIVersion(apiVersion string) (group, version string, err error) {
 	if apiVersion == "" {
 		return "", "", errors.New(`missing required field "apiVersion"`)
 	}
-	invalid := fmt.Errorf("invalid apiVersion %q (expected %q or %q)",
-		apiVersion, "group/version", "version")
+	invalid := errors.New(`invalid apiVersion (expected "group/version" or "version", like "pve.io/v1alpha1")`)
 	parts := strings.Split(apiVersion, "/")
 	for _, p := range parts {
 		if p == "" {
@@ -109,34 +110,47 @@ type Unstructured struct {
 	Dir string `yaml:"-"`
 }
 
-// InvalidSpecError is a spec that does not fit its kind. Err may quote
-// values, and its line numbers count in the re-encoded spec, not in the
-// file.
-type InvalidSpecError struct {
-	Source, Kind string
-	Err          error
+// SpecIsEmpty reports whether the document has no spec, or one with nothing
+// in it.
+func (u *Unstructured) SpecIsEmpty() bool {
+	spec := target(&u.Spec)
+	return spec.IsZero() || spec.ShortTag() == "!!null" || spec.Kind == yaml.MappingNode && len(spec.Content) == 0
 }
-
-func (e *InvalidSpecError) Error() string {
-	return fmt.Sprintf("%s: invalid spec for %s: %v", e.Source, e.Kind, e.Err)
-}
-
-func (e *InvalidSpecError) Unwrap() error { return e.Err }
 
 // DecodeSpec decodes the raw spec into the given typed struct.
-// Unknown fields are rejected so manifest typos fail fast.
+// Unknown fields are rejected so manifest typos fail fast. The error quotes
+// no value, as it can be a secret in the wrong field.
 func (u *Unstructured) DecodeSpec(into any) error {
-	if u.Spec.Kind == 0 {
-		return nil // no spec present; leave the zero value
+	if u.SpecIsEmpty() {
+		return nil // leave the zero value
 	}
+	quoteBlanks(&u.Spec, false)
 	raw, err := yaml.Marshal(&u.Spec)
 	if err != nil {
-		return fmt.Errorf("%s: failed to re-encode spec: %w", u.Source, err)
+		return fmt.Errorf("%s: failed to re-encode spec: %w", u.Source, config.WithoutValues(err))
 	}
 	dec := yaml.NewDecoder(bytes.NewReader(raw))
 	dec.KnownFields(true)
-	if err := dec.Decode(into); err != nil {
-		return &InvalidSpecError{Source: u.Source, Kind: u.Kind, Err: err}
+	err = dec.Decode(into)
+	if err != nil && strings.HasPrefix(err.Error(), "yaml: unknown anchor ") {
+		// The document as a whole was read, so the anchor is in it.
+		err = errors.New("an alias (*name) in the spec refers to an anchor outside it; write the value there instead")
+	} else {
+		err = describe(err, &u.Spec, into, "spec")
+	}
+	if err != nil {
+		return fmt.Errorf("%s: invalid spec for %s: %w", u.Source, u.Kind, err)
 	}
 	return nil
+}
+
+// quoteBlanks makes a value that is left out inside {} or [] an empty text,
+// as yaml.v3 writes it there. Then the error describes what was decoded.
+func quoteBlanks(n *yaml.Node, inFlow bool) {
+	if inFlow && n.Kind == yaml.ScalarNode && n.Value == "" && n.Style == 0 && n.ShortTag() == "!!null" {
+		n.Tag, n.Style = "!!str", yaml.SingleQuotedStyle
+	}
+	for _, child := range n.Content {
+		quoteBlanks(child, inFlow || n.Style&yaml.FlowStyle != 0)
+	}
 }

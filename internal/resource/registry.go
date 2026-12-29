@@ -78,11 +78,11 @@ func (r *Registry) ForObject(u *runtime.Unstructured) (Handler, error) {
 		return h, nil
 	}
 	if known := r.gvksForKind(gvk.Kind); len(known) > 0 {
-		return nil, fmt.Errorf("%s: unsupported apiVersion %q for kind %s (expected %s)",
-			u.Source, u.APIVersion, gvk.Kind, strings.Join(quoted(apiVersions(known)), ", "))
+		return nil, fmt.Errorf("%s: unsupported apiVersion for kind %s (expected %s)",
+			u.Source, gvk.Kind, strings.Join(quoted(apiVersions(known)), ", "))
 	}
-	return nil, fmt.Errorf("%s: unknown kind %q (available: %s)",
-		u.Source, u.Kind, strings.Join(r.Kinds(), ", "))
+	return nil, fmt.Errorf("%s: unknown kind (available: %s)",
+		u.Source, strings.Join(r.Kinds(), ", "))
 }
 
 // Kinds returns all registered kinds, sorted.

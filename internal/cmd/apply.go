@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"gopkg.in/yaml.v3"
 
 	"github.com/cyokozai/pvectl/internal/api"
 	"github.com/cyokozai/pvectl/internal/cliopt"
@@ -25,7 +26,8 @@ func newApplyCmd(f *cliopt.Factory, reg *resource.Registry) *cobra.Command {
 		Short: "Apply a configuration to resources by file (idempotent)",
 		Long: `Apply creates resources that do not exist and updates the ones that do,
 comparing only the fields the manifest declares. Re-running apply on an
-unchanged manifest is a no-op. Every Proxmox task is awaited.`,
+unchanged manifest is a no-op. Every Proxmox task is awaited.
+A manifest that has a spec.vmid with no value is refused.`,
 		Example: `  pvectl apply -f vm.yaml
   pvectl apply -f vm1.yaml -f vm2.yaml
   pvectl apply -f manifests/
@@ -82,6 +84,24 @@ func decodeManifests(filenames []string) ([]*runtime.Unstructured, error) {
 	return objs, nil
 }
 
+// refuseEmptyVMID is an error if the manifest has a spec.vmid with no
+// value, or with an empty text: whoever wrote the line, or the template
+// that filled it, meant one guest, and the name alone could mean another.
+// A spec that cannot be read is left to the decoding that follows.
+func refuseEmptyVMID(obj *runtime.Unstructured, verb string) error {
+	var spec struct {
+		VMID yaml.Node `yaml:"vmid"`
+	}
+	if err := obj.Spec.Decode(&spec); err != nil || spec.VMID.IsZero() {
+		return nil
+	}
+	var vmid any
+	if err := spec.VMID.Decode(&vmid); err != nil || vmid != nil && vmid != "" {
+		return nil
+	}
+	return fmt.Errorf("%s: spec.vmid has no value; fill it in, or remove the line to %s by metadata.name alone", obj.Source, verb)
+}
+
 func applyOne(cmd *cobra.Command, f *cliopt.Factory, reg *resource.Registry, client api.Client, obj *runtime.Unstructured, opts resource.ApplyOptions) error {
 	h, err := reg.ForObject(obj)
 	if err != nil {
@@ -90,6 +110,9 @@ func applyOne(cmd *cobra.Command, f *cliopt.Factory, reg *resource.Registry, cli
 	applier, ok := h.(resource.Applier)
 	if !ok {
 		return unsupported(h, "apply")
+	}
+	if err := refuseEmptyVMID(obj, "apply"); err != nil {
+		return err
 	}
 	res, err := applier.Apply(cmd.Context(), client, obj, opts)
 	if err != nil {

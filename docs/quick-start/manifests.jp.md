@@ -76,8 +76,9 @@ spec:
 
 ## apply の動き
 
-`apply` は `spec.vmid`（ピンされている場合）または `metadata.name` で VM を解決し、
-そのうえで:
+`apply` は `spec.vmid`（ピンされている場合）または `metadata.name` で VM を解決する。
+`spec.vmid` の行があって値が無いとき（テンプレートの変数が空だった場合など）は、
+`apply` はその文書を拒否して残りの文書を続け、`diff` はそこで止まる。そのうえで:
 
 - **見つからない** → 作成する。直接作成するか、`spec.clone` の後にクローン後の
   設定パスを走らせて、宣言した resources・networks・cloud-init・tags が

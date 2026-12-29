@@ -322,6 +322,11 @@ func TestParseErrorsHideValues(t *testing.T) {
 		"list where text belongs":        {head + "    user:\n      token: [SECRETxyz]\n", "line 6"},
 		"duplicate key":                  {head + "SECRETxyz: 1\nSECRETxyz: 2\n", "line 6"},
 		"value that does not fit a tag":  {head + "    user:\n      token: !!int SECRETxyz\n", "tag"},
+		"no line, missing comma":         {`{"apiVersion": "SECRETxyz" "kind": "Config"}`, "did not find expected ',' or '}'"},
+		"no line, two keys on one line":  {"apiVersion: SECRETxyz kind: Config\n", "mapping values are not allowed in this context"},
+		"no line, Shift_JIS":             {"# \x90\xdd\x92\xe8 SECRETxyz\n" + head, "invalid leading UTF-8 octet"},
+		"no line, not base64":            {head + "    user:\n      token: !!binary SECRETxyz\n", "invalid base64 data"},
+		"no line, key that is a list":    {head + "    ? [SECRETxyz]\n    : 1\n", ""},
 		"unclosed quote":                 {head + "    user:\n      token: \"SECRETxyz\n", "line 6"},
 	} {
 		t.Run(name, func(t *testing.T) {

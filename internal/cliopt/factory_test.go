@@ -72,7 +72,7 @@ func TestFactoryConfig(t *testing.T) {
 
 	t.Run("invalid config fails validation", func(t *testing.T) {
 		f := &Factory{ConfigPath: writeConfig(t, strings.Replace(testConfigYAML, "node: prod", "node: ghost", 1))}
-		if _, err := f.Config(); err == nil || !strings.Contains(err.Error(), "ghost") {
+		if _, err := f.Config(); err == nil || !strings.Contains(err.Error(), `context "production": node not found`) {
 			t.Fatalf("Config() error = %v, want validation error", err)
 		}
 	})
