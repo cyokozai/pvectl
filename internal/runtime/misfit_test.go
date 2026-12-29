@@ -56,6 +56,11 @@ func TestDecodeSpecSaysWhatDoesNotFit(t *testing.T) {
 		"mistake in a merged map":      {"  raw: {<<: {foo: [bad]}, bar: good}\n", []string{"line 4: spec.raw.foo must be a single text value"}},
 		"number key does not override": {"  raw: {<<: {1: [bad]}, 1: good}\n", []string{"line 4: spec.raw.1 must be a single text value"}},
 
+		"repeated key in a merged map":     {"  raw:\n    <<:\n      foo: x\n      foo: [bad]\n", []string{"line 7: a key is written twice in spec.raw (first at line 6)"}},
+		"repeated key in a list of merges": {"  raw:\n    <<:\n      - {bar: [bad]}\n      - foo: x\n        foo: y\n", []string{"line 6: spec.raw.bar must be a single text value", "line 8: a key is written twice in spec.raw (first at line 7)"}},
+		"repeated key in a nested merge":   {"  raw:\n    <<:\n      <<:\n        foo: x\n        foo: y\n", []string{"line 8: a key is written twice in spec.raw (first at line 7)"}},
+		"repeated field in a merge":        {"  items:\n    - <<:\n        on: true\n        on: 5\n", []string{"line 7: a key is written twice in spec.items[0] (first at line 6)"}},
+
 		"merge of itself": {"  raw: &r {<<: *r}\n", []string{"a value does not fit its field, or a YAML alias expands too far"}},
 	} {
 		t.Run(name, func(t *testing.T) {
