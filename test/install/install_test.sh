@@ -19,6 +19,10 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/pvectl-install-test.XXXXXX")
 work=$(CDPATH='' cd -- "$work" && pwd) # macOS ends TMPDIR with a slash
 trap 'rm -rf "$work"' EXIT
 
+# Settings the developer may have exported. No case may see them unless it
+# sets them itself: end() fails one that installs into this directory.
+export PVECTL_VERSION=v1.0.0 PVECTL_INSTALL_DIR="$work/case/exported"
+
 # --- harness ---------------------------------------------------------------
 
 begin() {
@@ -58,6 +62,7 @@ fail() {
 end() {
 	leftover=$(ls -A "$tmpdir")
 	[ -z "$leftover" ] || fail "temporary files left behind: $leftover"
+	want_absent "$PVECTL_INSTALL_DIR"
 	if [ "$case_failed" = 0 ]; then
 		printf 'ok   %s\n' "$name"
 	else
